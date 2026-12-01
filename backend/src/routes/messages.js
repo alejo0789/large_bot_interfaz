@@ -271,7 +271,7 @@ router.post('/send-file', requireApiKey, upload.single('file'), restoreTenantCon
 
     // Ensure conversation exists to avoid FK error
     const normalizedPhone = normalizePhone(phone);
-    await conversationService.upsert(normalizedPhone, name);
+    await conversationService.upsert(normalizedPhone, name, normalizedPhone.startsWith('instagram_') ? 'instagram' : undefined);
 
 
     // Fetch quoted message data if reply_to is present
@@ -305,6 +305,11 @@ router.post('/send-file', requireApiKey, upload.single('file'), restoreTenantCon
         tempId: temp_id
     });
 
+    // create() returns only database identifiers; include media in the response
+    // and socket payload, then clear it below if Instagram rejects the image.
+    savedMessage.media_type = mediaType;
+    savedMessage.media_url = fileUrl;
+
     // Update conversation
     await conversationService.updateLastMessage(phone, caption || `📎 ${file.originalname}`, true);
     await conversationService.markAsRead(phone);
@@ -317,7 +322,52 @@ router.post('/send-file', requireApiKey, upload.single('file'), restoreTenantCon
     const isOfficialMediaProvider = mediaTenant?.whatsapp_provider === 'official';
     const hasEvolutionUrlMedia = !!config.evolutionApiUrl;
 
-    if (isOfficialMediaProvider || hasEvolutionUrlMedia) {
+    if (normalizedPhone.startsWith('instagram_')) {
+        let textResult = null;
+        let imageResult = null;
+        let imageError = null;
+
+        // Instagram quick replies may include both text and an image. Send the
+        // text independently so the reply is still delivered if media fails.
+        if (caption?.trim()) {
+            try {
+                textResult = await instagramService.sendMessage(normalizedPhone, caption.trim());
+            } catch (error) {
+                await messageService.updateStatus(savedMessage.id, 'failed');
+                throw new AppError(error.response?.data?.error?.message || 'No se pudo enviar la respuesta a Instagram.', 502);
+            }
+        }
+        if (mediaType === 'image') {
+            try {
+                imageResult = await instagramService.sendImage(normalizedPhone, fileUrl);
+            } catch (error) {
+                imageError = error;
+                console.warn(`[Instagram] Image send failed for ${normalizedPhone}: ${error.message}`);
+            }
+        } else {
+            imageError = new Error('Instagram solo admite imágenes desde este envío rápido.');
+        }
+
+        sendResult = {
+            sent: Boolean(textResult?.success || imageResult?.success),
+            platform: 'instagram',
+            messageId: imageResult?.messageId || textResult?.messageId || null,
+            imageSent: Boolean(imageResult?.success),
+            imageError: imageError?.message || null
+        };
+
+        // If the image failed but its caption was delivered, keep the local
+        // conversation consistent with what Instagram actually received.
+        if (textResult?.success && !imageResult?.success && mediaContext?.db) {
+            try {
+                await mediaContext.db.query('UPDATE messages SET media_url = NULL, media_type = NULL WHERE id = $1', [savedMessage.id]);
+                savedMessage.media_url = null;
+                savedMessage.media_type = null;
+            } catch (dbError) {
+                console.warn(`[Instagram] Could not clear failed image from local message ${savedMessage.id}: ${dbError.message}`);
+            }
+        }
+    } else if (isOfficialMediaProvider || hasEvolutionUrlMedia) {
         // Factory auto-routes to the correct provider
         const result = await evolutionService.sendMedia(normalizedPhone, fileUrl, mediaType, caption || '', file.originalname, replyToData?.id || null);
         sendResult = { sent: result && result.success, platform: isOfficialMediaProvider ? 'official' : 'evolution', ...result };
@@ -345,6 +395,8 @@ router.post('/send-file', requireApiKey, upload.single('file'), restoreTenantCon
             if (sendResult.data.messages && sendResult.data.messages[0] && sendResult.data.messages[0].id) {
                 whatsappId = sendResult.data.messages[0].id;
             }
+        } else if (sendResult.platform === 'instagram') {
+            whatsappId = sendResult.messageId || null;
         }
 
         const initialStatus = 'sent';
@@ -363,14 +415,18 @@ router.post('/send-file', requireApiKey, upload.single('file'), restoreTenantCon
         savedMessage.status = 'failed';
     }
 
+    if (sendResult.platform === 'instagram' && !sendResult.sent) {
+        throw new AppError(sendResult.imageError || 'No se pudo enviar el archivo a Instagram.', 502);
+    }
+
     // Emit to frontend (OPTIMIZED: uses rooms)
     emitToConversation(normalizedPhone, 'agent-message', {
         whatsapp_id: savedMessage.whatsapp_id || savedMessage.id,
         phone: normalizedPhone,
 
         message: (mediaType === 'image' || mediaType === 'video' || mediaType === 'audio') ? (caption || null) : (caption || file.originalname),
-        media_type: mediaType,
-        media_url: fileUrl,
+        media_type: savedMessage.media_type,
+        media_url: savedMessage.media_url,
         sender: 'agent', // Added for consistency
         sender_type: 'agent',
         timestamp: savedMessage.timestamp,
@@ -385,6 +441,7 @@ router.post('/send-file', requireApiKey, upload.single('file'), restoreTenantCon
     res.json({
         success: true,
         message: 'Archivo enviado',
+        result: sendResult,
         file: {
             name: file.originalname,
             url: fileUrl,

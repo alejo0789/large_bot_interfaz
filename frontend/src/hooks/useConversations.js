@@ -513,7 +513,10 @@ export const useConversations = (socket) => {
                 body: formData
             });
 
-            if (!response.ok) throw new Error('Error sending file');
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({}));
+                throw new Error(errorData.error || 'No se pudo enviar el archivo');
+            }
 
             const result = await response.json();
 
@@ -521,7 +524,8 @@ export const useConversations = (socket) => {
             // Do NOT remove it and wait for the socket — the socket may be slow, filtered as duplicate,
             // or missed entirely, causing the message to disappear until a page refresh.
             const realMessage = result.newMessage || result.message || result;
-            const realMediaUrl = realMessage?.media_url || realMessage?.mediaUrl || localBlobUrl;
+            const textOnly = result.result?.platform === 'instagram' && !result.result.imageSent;
+            const realMediaUrl = textOnly ? null : (realMessage?.media_url || realMessage?.mediaUrl || localBlobUrl);
             const realId = realMessage?.whatsapp_id || realMessage?.id || tempId;
 
             setMessagesByConversation(prev => {
@@ -535,6 +539,7 @@ export const useConversations = (socket) => {
                                 id: realId,
                                 whatsapp_id: realId,
                                 media_url: realMediaUrl,
+                                media_type: textOnly ? null : media_type,
                                 status: realMessage?.status || 'sent',
                                 _isOptimistic: false,
                                 replyTo: realMessage?.replyTo || m.replyTo
@@ -547,6 +552,10 @@ export const useConversations = (socket) => {
             // Revoke the local blob URL if we got a real URL from the server
             if (realMediaUrl !== localBlobUrl) {
                 URL.revokeObjectURL(localBlobUrl);
+            }
+
+            if (textOnly && result.result?.imageError) {
+                alert(`El texto se envió a Instagram, pero el adjunto no: ${result.result.imageError}`);
             }
 
             // Update conversation list order
@@ -589,7 +598,7 @@ export const useConversations = (socket) => {
                     ...prev,
                     [phone]: msgs.map(m =>
                         (m.id === tempId || String(m.id) === String(tempId))
-                            ? { ...m, status: 'failed', _errorText: 'No se pudo enviar' }
+                            ? { ...m, status: 'failed', _errorText: error.message || 'No se pudo enviar' }
                             : m
                     )
                 };
