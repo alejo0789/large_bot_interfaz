@@ -256,6 +256,17 @@ router.post('/', async (req, res) => {
 
             const dbPhone = normalizePhone(conversationIdentifier);
 
+            // Si antes llegó solo con meta_user_id y ahora llega con teléfono real,
+            // fusionar la conversación previa para conservar el nombre guardado e historial.
+            if (phone && metaUserId) {
+                const normalizedMetaUserId = normalizePhone(metaUserId);
+                if (normalizedMetaUserId && normalizedMetaUserId !== dbPhone) {
+                    await conversationService.mergeConversation(normalizedMetaUserId, dbPhone).catch(mergeErr => {
+                        console.warn(`⚠️ [OfficialWebk] No se pudo fusionar ${normalizedMetaUserId} -> ${dbPhone}:`, mergeErr.message);
+                    });
+                }
+            }
+
             // ── Get or create conversation ──
             let conversation = await conversationService.getByPhone(dbPhone);
             let isNewConversation = false;
@@ -264,7 +275,8 @@ router.post('/', async (req, res) => {
                 conversation = await conversationService.upsert(dbPhone, contact_name, 'whatsapp_official');
                 isNewConversation = true;
             } else if (!conversation.contact_name || conversation.contact_name === `Usuario ${dbPhone.slice(-4)}`) {
-                await conversationService.updateContactName(dbPhone, contact_name);
+                const updated = await conversationService.updateContactName(dbPhone, contact_name);
+                if (updated) conversation = updated;
             }
 
             // Guardar el identificador de usuario de Meta cuando exista. Es
@@ -389,16 +401,18 @@ router.post('/', async (req, res) => {
                 }
             }
 
+            const resolvedContactName = conversation?.contact_name || contact_name;
+
             // ── Emit to frontend via Socket.IO ──
             emitToConversation(dbPhone, 'new-message', {
                 phone: dbPhone,
-                contact_name,
+                contact_name: resolvedContactName,
                 message: messageText,
                 whatsapp_id,
                 sender_type: 'user',
                 media_type: mediaType,
                 media_url: mediaUrl,
-                sender_name: contact_name,
+                sender_name: resolvedContactName,
                 unread: 1,
                 timestamp,
                 conversation_state: currentState,

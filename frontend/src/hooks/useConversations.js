@@ -1002,7 +1002,28 @@ export const useConversations = (socket) => {
 
         socket.on('new-message', (data) => handleSocketMessage(data, false));
         socket.on('agent-message', (data) => handleSocketMessage(data, true));
+        const handleContactNameUpdated = (data) => {
+            if (!data?.phone || !data?.contact_name) return;
+            const matchesPhone = (p) => {
+                if (!p) return false;
+                if (String(p) === String(data.phone)) return true;
+                const d1 = String(p).replace(/\D/g, '');
+                const d2 = String(data.phone).replace(/\D/g, '');
+                return Boolean(d1 && d2 && d1 === d2);
+            };
+            setSelectedConversation(prev => {
+                if (!prev?.contact || !matchesPhone(prev.contact.phone)) return prev;
+                return { ...prev, contact: { ...prev.contact, name: data.contact_name } };
+            });
+            setConversations(prev => prev.map(conv =>
+                conv?.contact && matchesPhone(conv.contact.phone)
+                    ? { ...conv, contact: { ...conv.contact, name: data.contact_name } }
+                    : conv
+            ));
+        };
+
         socket.on('conversation-updated', handleConversationUpdated);
+        socket.on('contact-name-updated', handleContactNameUpdated);
         socket.on('conversation-state-changed', handleStateChange);
         socket.on('message-updated', handleMessageUpdated);
         socket.on('message-status-update', handleStatusUpdate);
@@ -1011,6 +1032,7 @@ export const useConversations = (socket) => {
             socket.off('new-message');
             socket.off('agent-message');
             socket.off('conversation-updated');
+            socket.off('contact-name-updated');
             socket.off('conversation-state-changed');
             socket.off('message-updated');
             socket.off('message-status-update');
@@ -1018,8 +1040,20 @@ export const useConversations = (socket) => {
     }, [socket, selectedId, selectedConversation, globalDefaultAi]);
 
     const updateConversationLocal = useCallback((phone, updates) => {
+        const matchesPhone = (p) => {
+            if (!p || !phone) return false;
+            if (String(p) === String(phone)) return true;
+            const d1 = String(p).replace(/\D/g, '');
+            const d2 = String(phone).replace(/\D/g, '');
+            return Boolean(d1 && d2 && d1 === d2);
+        };
+        setSelectedConversation(prev => (
+            prev?.contact && matchesPhone(prev.contact.phone)
+                ? { ...prev, ...updates, contact: { ...prev.contact, ...(updates.contact || {}) } }
+                : prev
+        ));
         setConversations(prev => prev.map(conv =>
-            conv && conv.contact && String(conv.contact.phone).replace(/\D/g, '') === String(phone).replace(/\D/g, '')
+            conv && conv.contact && matchesPhone(conv.contact.phone)
                 ? { ...conv, ...updates, contact: { ...conv.contact, ...(updates.contact || {}) } }
                 : conv
         ));

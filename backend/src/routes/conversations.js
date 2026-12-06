@@ -4,7 +4,8 @@
  */
 const express = require('express');
 const router = express.Router();
-const { asyncHandler } = require('../middleware/errorHandler');
+const { asyncHandler, AppError } = require('../middleware/errorHandler');
+const { tenantContext } = require('../utils/tenantContext');
 const conversationService = require('../services/conversationService');
 const messageService = require('../services/messageService');
 const n8nService = require('../services/n8nService');
@@ -259,9 +260,18 @@ router.put('/:phone/name', asyncHandler(async (req, res) => {
     }
 
     const conversation = await conversationService.updateContactName(phone, name);
+    if (!conversation) {
+        throw new AppError('Conversación no encontrada', 404);
+    }
 
-    // Notificar cambio (opcional, pero buena práctica si tienes websockets)
-    const n8nService = require('../services/n8nService'); // Lazy load avoid circular dependency if any
+    const io = req.app.get('io');
+    const tenantSlug = tenantContext.getStore()?.tenant?.slug || 'default';
+    if (io) {
+        io.to(`tenant:${tenantSlug}:conversations:list`).emit('contact-name-updated', {
+            phone: conversation.phone,
+            contact_name: conversation.contact_name
+        });
+    }
 
     res.json({ success: true, conversation });
 }));
@@ -278,6 +288,18 @@ router.put('/update-contact-name', asyncHandler(async (req, res) => {
     }
 
     const conversation = await conversationService.updateContactName(phone, name);
+    if (!conversation) {
+        throw new AppError('Conversación no encontrada', 404);
+    }
+
+    const io = req.app.get('io');
+    const tenantSlug = tenantContext.getStore()?.tenant?.slug || 'default';
+    if (io) {
+        io.to(`tenant:${tenantSlug}:conversations:list`).emit('contact-name-updated', {
+            phone: conversation.phone,
+            contact_name: conversation.contact_name
+        });
+    }
 
     res.json({ success: true, conversation });
 }));

@@ -489,11 +489,101 @@ class ConversationService {
      * Used when user manually edits the name from the UI
      */
     async updateContactName(phone, newName) {
+        const cleanName = String(newName).trim();
+        const normalizedPhone = normalizePhone(phone);
+        const candidates = [...new Set([normalizedPhone, phone].filter(Boolean))];
+
         const { rows } = await pool.query(
-            'UPDATE conversations SET contact_name = $1, updated_at = NOW() WHERE phone = $2 RETURNING *',
-            [newName, phone]
+            'UPDATE conversations SET contact_name = $1, updated_at = NOW() WHERE phone = ANY($2::text[]) RETURNING *',
+            [cleanName, candidates]
         );
-        return rows[0];
+        return rows[0] || null;
+    }
+
+    /**
+     * Merge an alternate conversation identifier (e.g. @lid or meta_user_id)
+     * into the canonical phone conversation, preserving custom contact_name,
+     * messages, and tags.
+     */
+    async mergeConversation(sourcePhone, targetPhone) {
+        if (!sourcePhone || !targetPhone || sourcePhone === targetPhone) return null;
+
+        const { rows: sourceRows } = await pool.query(
+            'SELECT * FROM conversations WHERE phone = $1',
+            [sourcePhone]
+        );
+        const source = sourceRows[0];
+        if (!source) return null;
+
+        const isPlaceholderName = (name, phoneVal) => {
+            if (!name || !String(name).trim()) return true;
+            const trimmed = String(name).trim();
+            return trimmed === phoneVal || trimmed.startsWith('Usuario ') || trimmed.includes('@lid');
+        };
+
+        const { rows: targetRows } = await pool.query(
+            'SELECT * FROM conversations WHERE phone = $1',
+            [targetPhone]
+        );
+        const target = targetRows[0];
+
+        if (!target) {
+            const nameToKeep = isPlaceholderName(source.contact_name, sourcePhone)
+                ? `Usuario ${targetPhone.slice(-4)}`
+                : source.contact_name;
+
+            await pool.query(`
+                INSERT INTO conversations (
+                    phone, contact_name, status, conversation_state, ai_enabled,
+                    channel, last_message_text, last_message_timestamp, last_message_from_me,
+                    unread_count, metadata, created_at, updated_at
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
+                ON CONFLICT (phone) DO NOTHING
+            `, [
+                targetPhone,
+                nameToKeep,
+                source.status || 'active',
+                source.conversation_state || 'ai_active',
+                source.ai_enabled !== false,
+                source.channel || 'whatsapp_evolution',
+                source.last_message_text,
+                source.last_message_timestamp,
+                source.last_message_from_me,
+                source.unread_count || 0,
+                source.metadata || null,
+                source.created_at || new Date()
+            ]);
+        } else if (isPlaceholderName(target.contact_name, targetPhone) && !isPlaceholderName(source.contact_name, sourcePhone)) {
+            await pool.query(
+                'UPDATE conversations SET contact_name = $1, updated_at = NOW() WHERE phone = $2',
+                [source.contact_name, targetPhone]
+            );
+        }
+
+        await pool.query(
+            'UPDATE messages SET conversation_phone = $1 WHERE conversation_phone = $2',
+            [targetPhone, sourcePhone]
+        );
+
+        await pool.query(`
+            UPDATE conversation_tags
+            SET conversation_phone = $1
+            WHERE conversation_phone = $2
+            AND NOT EXISTS (
+                SELECT 1 FROM conversation_tags ct2
+                WHERE ct2.conversation_phone = $1 AND ct2.tag_id = conversation_tags.tag_id
+            )
+        `, [targetPhone, sourcePhone]);
+        await pool.query('DELETE FROM conversation_tags WHERE conversation_phone = $1', [sourcePhone]);
+
+        await pool.query('DELETE FROM conversations WHERE phone = $1', [sourcePhone]);
+
+        const { rows: mergedRows } = await pool.query(
+            'SELECT * FROM conversations WHERE phone = $1',
+            [targetPhone]
+        );
+        return mergedRows[0] || null;
     }
     /**
      * Get or create a conversation

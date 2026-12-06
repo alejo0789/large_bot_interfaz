@@ -508,6 +508,17 @@ router.post('/', async (req, res) => {
 
         console.log(`📨 Evolution Msg from ${phone}: ${text}`);
 
+        // If this message came as a LID and was resolved to a real phone,
+        // merge any prior @lid conversation so saved contact_name & history aren't lost.
+        if (!isGroup && remoteJidOriginal !== remoteJid) {
+            const originalPhone = normalizePhone(remoteJidOriginal);
+            if (originalPhone && originalPhone !== phone) {
+                await conversationService.mergeConversation(originalPhone, phone).catch(mergeErr => {
+                    console.warn(`⚠️ [WEBHOOK] Could not merge ${originalPhone} -> ${phone}:`, mergeErr.message);
+                });
+            }
+        }
+
         // 1. Get/Create Conversation
         let existingConversation = await conversationService.getByPhone(phone);
         let isNewConversation = !existingConversation;
