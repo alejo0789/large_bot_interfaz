@@ -7,6 +7,50 @@ const router = express.Router();
 const { asyncHandler, AppError } = require('../middleware/errorHandler');
 const authService = require('../services/authService');
 
+// In-memory brute-force protection for login
+const loginAttempts = new Map();
+const MAX_LOGIN_ATTEMPTS = 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+
+function getLoginRateKey(req, username) {
+    const ip = req.ip || req.headers['x-forwarded-for'] || 'unknown';
+    return `${ip}:${String(username || '').toLowerCase()}`;
+}
+
+function checkLoginRateLimit(key) {
+    const entry = loginAttempts.get(key);
+    if (!entry) return;
+    if (Date.now() > entry.resetAt) {
+        loginAttempts.delete(key);
+        return;
+    }
+    if (entry.count >= MAX_LOGIN_ATTEMPTS) {
+        throw new AppError('Demasiados intentos fallidos. Intenta nuevamente en 15 minutos.', 429);
+    }
+}
+
+function recordFailedLogin(key) {
+    const now = Date.now();
+    const entry = loginAttempts.get(key);
+    if (!entry || now > entry.resetAt) {
+        loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    } else {
+        entry.count += 1;
+    }
+}
+
+function requireBearerUser(req) {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        throw new AppError('Token no proporcionado', 401);
+    }
+    const decoded = authService.verifyToken(authHeader.substring(7));
+    if (!decoded) {
+        throw new AppError('Token inválido o expirado', 401);
+    }
+    return decoded;
+}
+
 /**
  * POST /api/auth/login
  * Login with username and password
@@ -18,12 +62,17 @@ router.post('/login', asyncHandler(async (req, res) => {
         throw new AppError('Usuario y contraseña son requeridos', 400);
     }
 
+    const rateKey = getLoginRateKey(req, username);
+    checkLoginRateLimit(rateKey);
+
     const result = await authService.login(username, password);
 
     if (!result.success) {
+        recordFailedLogin(rateKey);
         throw new AppError(result.error, 401);
     }
 
+    loginAttempts.delete(rateKey);
     console.log(`✅ Agent logged in: ${username}`);
 
     res.json({
@@ -35,17 +84,18 @@ router.post('/login', asyncHandler(async (req, res) => {
 
 /**
  * POST /api/auth/register
- * Register new agent
+ * Register new agent (admin only)
  */
 router.post('/register', asyncHandler(async (req, res) => {
+    const caller = requireBearerUser(req);
+    if (!['SUPER_ADMIN', 'SEDE_ADMIN'].includes(caller.role)) {
+        throw new AppError('Sin permisos para registrar usuarios', 403);
+    }
+
     const { username, password, name, email } = req.body;
 
     if (!username || !password || !name) {
         throw new AppError('Usuario, contraseña y nombre son requeridos', 400);
-    }
-
-    if (password.length < 6) {
-        throw new AppError('La contraseña debe tener al menos 6 caracteres', 400);
     }
 
     const result = await authService.register(username, password, name, email);
@@ -96,6 +146,7 @@ router.get('/me', asyncHandler(async (req, res) => {
  * Get all agents (for admin purposes)
  */
 router.get('/agents', asyncHandler(async (req, res) => {
+    requireBearerUser(req);
     const agents = await authService.getAllAgents();
     res.json(agents);
 }));
@@ -129,8 +180,8 @@ router.put('/profile', asyncHandler(async (req, res) => {
         throw new AppError('Token inválido o expirado', 401);
     }
 
-    const { name, email, password } = req.body;
-    const result = await authService.updateAgent(decoded.id, { name, email, password });
+    const { name, email, password, currentPassword } = req.body;
+    const result = await authService.updateAgent(decoded.id, { name, email, password, currentPassword });
 
     if (!result.success) {
         throw new AppError(result.error || 'Error al actualizar perfil', 400);
