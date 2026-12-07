@@ -1232,7 +1232,7 @@ const AuthenticatedApp = () => {
                     style={!isMobile ? { width: `${sidebarWidth}px` } : {}}
                 >
                     {/* Sidebar Header */}
-                    <div className="sidebar-header">
+                    <div className="sidebar-header" style={{ padding: '6px 12px', gap: '8px', flexShrink: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>
                             <button
                                 className="btn btn-icon"
@@ -1242,56 +1242,18 @@ const AuthenticatedApp = () => {
                                     backgroundColor: 'rgba(7,94,84,0.1)',
                                     borderRadius: '8px',
                                     padding: '6px',
-                                    marginRight: '8px'
                                 }}
                                 title={isMobile ? "Menú" : (isRailCollapsed ? "Mostrar Navegación" : "Ocultar Navegación")}
                             >
                                 <Menu className="w-5 h-5" />
                             </button>
 
-                            <span style={{ fontWeight: 700, fontSize: 'var(--font-size-lg)', color: 'var(--color-gray-800)' }}>Chat</span>
                         </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexShrink: 0 }}>
-                            {/* Connection status */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>
-                                <span className={`connection-dot ${isConnected ? 'connected' : 'disconnected'}`} />
-                                <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-gray-500)' }}>
-                                    {isConnected ? 'Conectado' : 'Desconectado'}
-                                </span>
-                            </div>
-
-                            {/* Sweep Mode (Escobita) */}
-                            <button
-                                className={`btn btn-icon ${isSweepMode ? 'active' : ''}`}
-                                onClick={() => setIsSweepMode(!isSweepMode)}
-                                title={isSweepMode ? 'Desactivar Barrido' : 'Activar Barrido (Escobita)'}
-                                style={{
-                                    backgroundColor: isSweepMode ? 'rgba(7,94,84,0.1)' : 'transparent',
-                                    color: isSweepMode ? 'var(--color-primary)' : 'var(--color-gray-500)',
-                                    padding: '6px'
-                                }}
-                            >
-                                <BroomIcon className="w-5 h-5" style={{ transform: isSweepMode ? 'rotate(-45deg)' : 'none', transition: 'transform 0.3s' }} />
-                                {isSweepMode && (
-                                    <span style={{
-                                        position: 'absolute',
-                                        top: '0',
-                                        right: '0',
-                                        width: '8px',
-                                        height: '8px',
-                                        backgroundColor: 'var(--color-primary)',
-                                        borderRadius: '50%',
-                                        border: '1px solid white'
-                                    }} />
-                                )}
-                            </button>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                            <SedeSelector compact />
                         </div>
-                    </div>
 
-                    {/* Sede Selector */}
-                    <div style={{ padding: '0 4px 12px 4px' }}>
-                        <SedeSelector />
                     </div>
 
                     {/* Search */}
@@ -1324,8 +1286,6 @@ const AuthenticatedApp = () => {
                         customDateRange={customDateRange}
                         onCustomDateRangeChange={setCustomDateRange}
                         unreadCount={unreadCount}
-                        onRefresh={fetchConversations}
-                        isLoading={isLoading}
                         onCreateTag={createTag}
                         onUpdateTag={handleUpdateTag}
                         onDeleteTag={handleDeleteTag}

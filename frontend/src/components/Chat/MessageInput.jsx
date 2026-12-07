@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { getWordSuggestions, completeWord, correctLastWord } from '../../utils/wordSuggestions';
 import { Send, Paperclip, X, Image, FileText, Film, Mic, Square, Trash2, Smile, Zap, Plus, Edit2, LayoutTemplate, MapPin } from 'lucide-react';
 import { useQuickReplies } from '../../hooks/useQuickReplies';
 import { useTenant } from '../../hooks/useTenant';
@@ -21,6 +22,10 @@ const MessageInput = ({ onSend, onSendFile, disabled, isMobile, replyToMessage, 
     const emojiPickerRef = useRef(null);
     const emojiButtonRef = useRef(null);
     const textareaRef = useRef(null);
+    const [wordCursor, setWordCursor] = useState(null);
+    const [inputFocused, setInputFocused] = useState(false);
+    const [isComposing, setIsComposing] = useState(false);
+    const [inputScrollTop, setInputScrollTop] = useState(0);
 
     // Close emoji picker on click outside
     useEffect(() => {
@@ -45,6 +50,27 @@ const MessageInput = ({ onSend, onSendFile, disabled, isMobile, replyToMessage, 
 
     // Load quick replies
     const { quickReplies, fetchQuickReplies, deleteQuickReply } = useQuickReplies();
+
+    const extraWords = useMemo(() => quickReplies.flatMap(reply =>
+        (reply.content || '').match(/[\p{L}]{3,}/gu) || []
+    ), [quickReplies]);
+    const wordSuggestions = useMemo(() => (
+        inputFocused && !isComposing && !showQuickReplies && !disabled && !isUploading && wordCursor === message.length
+            ? getWordSuggestions(message, wordCursor, extraWords) : null
+    ), [message, wordCursor, extraWords, inputFocused, isComposing, showQuickReplies, disabled, isUploading]);
+    const suggestedEnding = wordSuggestions
+        ? wordSuggestions.words[0].slice(wordSuggestions.end - wordSuggestions.start) : '';
+
+    const acceptWord = (word) => {
+        if (!wordSuggestions) return;
+        const completed = completeWord(message, wordSuggestions, word);
+        setMessage(completed.text);
+        setWordCursor(null);
+        requestAnimationFrame(() => {
+            textareaRef.current?.focus();
+            textareaRef.current?.setSelectionRange(completed.cursor, completed.cursor);
+        });
+    };
 
     // Check for quick reply trigger
     useEffect(() => {
@@ -1098,13 +1124,40 @@ const MessageInput = ({ onSend, onSendFile, disabled, isMobile, replyToMessage, 
                     </>
                 )}
 
+                <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
                 <textarea
                     ref={textareaRef}
                     className="message-input"
+                    lang="es-CO"
+                    spellCheck={true}
+                    autoCorrect="on"
+                    autoCapitalize="sentences"
+                    writingsuggestions="false"
+                    aria-label="Escribe un mensaje. Tab acepta la palabra sugerida."
                     placeholder={selectedFiles.length > 0 ? "Añade un mensaje (opcional)..." : "Escribe un mensaje..."}
                     value={message}
+                    onFocus={() => setInputFocused(true)}
+                    onBlur={() => setInputFocused(false)}
+                    onScroll={e => setInputScrollTop(e.target.scrollTop)}
+                    onSelect={e => setWordCursor(e.target.selectionStart === e.target.selectionEnd ? e.target.selectionStart : null)}
+                    onCompositionStart={() => setIsComposing(true)}
+                    onCompositionEnd={e => {
+                        setIsComposing(false);
+                        setWordCursor(e.target.selectionStart);
+                    }}
                     onChange={(e) => {
-                        setMessage(e.target.value);
+                        const input = e.target;
+                        const canCorrect = !isComposing && !e.nativeEvent.isComposing
+                            && input.selectionStart === input.selectionEnd
+                            && input.value.length === message.length + 1
+                            && e.nativeEvent.inputType !== 'insertFromPaste';
+                        const result = canCorrect ? correctLastWord(input.value, input.selectionStart)
+                            : { text: input.value, cursor: input.selectionStart };
+                        setMessage(result.text);
+                        setWordCursor(input.selectionStart === input.selectionEnd ? result.cursor : null);
+                        if (result.text !== input.value) {
+                            requestAnimationFrame(() => input.setSelectionRange(result.cursor, result.cursor));
+                        }
                         if (showEmojiPicker) setShowEmojiPicker(false);
                         // Auto-resize textarea
                         e.target.style.height = 'auto';
@@ -1126,6 +1179,17 @@ const MessageInput = ({ onSend, onSendFile, disabled, isMobile, replyToMessage, 
                         }
                     }}
                     onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && wordSuggestions) {
+                            e.preventDefault();
+                            acceptWord(wordSuggestions.words[0]);
+                            return;
+                        }
+                        if (e.key === 'Escape' && wordSuggestions) {
+                            e.preventDefault();
+                            setWordCursor(null);
+                            return;
+                        }
                         // Escape closes the quick reply panel
                         if (e.key === 'Escape' && showQuickReplies) {
                             e.preventDefault();
@@ -1153,6 +1217,9 @@ const MessageInput = ({ onSend, onSendFile, disabled, isMobile, replyToMessage, 
                     }}
                     disabled={disabled || isUploading}
                     style={{
+                        width: '100%',
+                        display: 'block',
+                        fontFamily: 'inherit',
                         padding: '12px 16px',
                         fontSize: isMobile ? '16px' : '14px',
                         resize: 'none',
@@ -1162,6 +1229,20 @@ const MessageInput = ({ onSend, onSendFile, disabled, isMobile, replyToMessage, 
                         lineHeight: '1.5'
                     }}
                 />
+                {suggestedEnding && (
+                    <div className="message-composer-ghost" aria-hidden="true" style={{
+                        position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none',
+                        border: '1px solid transparent', borderRadius: 'var(--radius-xl)',
+                        padding: '12px 16px', fontSize: isMobile ? '16px' : '14px',
+                        fontFamily: 'inherit', lineHeight: '1.5', whiteSpace: 'pre-wrap', overflowWrap: 'break-word'
+                    }}>
+                        <div style={{ transform: `translateY(-${inputScrollTop}px)` }}>
+                            <span style={{ color: 'transparent' }}>{message}</span>
+                            <span style={{ color: 'var(--color-gray-400)' }}>{suggestedEnding}</span>
+                        </div>
+                    </div>
+                )}
+                </div>
 
                 {/* Mic button - hidden when typing */}
                 {!message.trim() && selectedFiles.length === 0 && (

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Tag, X, Filter, ChevronDown, Calendar, Check, RotateCw, Plus, Edit2, Users } from 'lucide-react';
+import { Tag, X, ChevronDown, Calendar, Check, Plus, Edit2, Users } from 'lucide-react';
 import CreateTagModal from '../Tags/CreateTagModal';
 import FollowUpModal from './FollowUpModal';
 
@@ -18,8 +18,6 @@ const TagFilter = ({
     customDateRange,
     onCustomDateRangeChange,
     unreadCount = 0,
-    onRefresh,
-    isLoading,
     onCreateTag,
     onUpdateTag,
     onDeleteTag,
@@ -79,80 +77,6 @@ const TagFilter = ({
             borderBottom: '1px solid var(--color-gray-200)',
             backgroundColor: 'var(--color-gray-50)'
         }}>
-            {/* Filter header */}
-            <div style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: 'var(--space-2)'
-            }}>
-                <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 'var(--space-1)',
-                    fontSize: 'var(--font-size-xs)',
-                    color: 'var(--color-gray-600)',
-                    fontWeight: 600
-                }}>
-                    <Filter className="w-3 h-3" />
-                    Filtros
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    {onRefresh && (
-                        <button
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                onRefresh();
-                            }}
-                            disabled={isLoading}
-                            title="Recargar conversaciones"
-                            style={{
-                                background: 'white',
-                                border: '1px solid var(--color-gray-200)',
-                                borderRadius: '4px',
-                                padding: '4px 8px',
-                                color: 'var(--color-primary)',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                                fontSize: '10px',
-                                fontWeight: 600,
-                                boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                                transition: 'all 0.2s'
-                            }}
-                            onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--color-gray-50)'}
-                            onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'white'}
-                        >
-                            <RotateCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
-                            {isLoading ? 'Cargando...' : 'Actualizar'}
-                        </button>
-                    )}
-
-                    {hasActiveFilters && (
-                        <button
-                            onClick={onClearFilter}
-                            style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                                padding: '2px 6px',
-                                fontSize: '11px',
-                                color: 'var(--color-error)',
-                                backgroundColor: 'transparent',
-                                border: 'none',
-                                cursor: 'pointer',
-                                fontWeight: 500
-                            }}
-                        >
-                            <X className="w-3 h-3" />
-                            Limpiar
-                        </button>
-                    )}
-                </div>
-            </div>
-
             {/* Filter buttons row */}
             <div style={{
                 display: 'flex',
@@ -160,6 +84,27 @@ const TagFilter = ({
                 flexWrap: 'wrap',
                 alignItems: 'center'
             }}>
+                {hasActiveFilters && (
+                    <button
+                        onClick={onClearFilter}
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '2px 6px',
+                            fontSize: '11px',
+                            color: 'var(--color-error)',
+                            backgroundColor: 'transparent',
+                            border: 'none',
+                            cursor: 'pointer',
+                            fontWeight: 500
+                        }}
+                    >
+                        <X className="w-3 h-3" />
+                        Limpiar
+                    </button>
+                )}
+
                 {/* Unread filter */}
                 <button
                     onClick={onToggleUnreadOnly}

@@ -3,7 +3,7 @@ import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
 import { MapPin, ChevronDown, Check, LayoutGrid } from 'lucide-react';
 
-const SedeSelector = ({ isCollapsed = false }) => {
+const SedeSelector = ({ isCollapsed = false, compact = false }) => {
     const { currentTenant, selectTenant, tenants } = useTenant();
     const { user } = useAuth();
     const [isOpen, setIsOpen] = React.useState(false);
@@ -14,7 +14,7 @@ const SedeSelector = ({ isCollapsed = false }) => {
     }
 
     return (
-        <div style={{ position: 'relative', width: '100%', padding: isCollapsed ? '0 8px' : '0 12px' }}>
+        <div style={{ position: 'relative', width: '100%', padding: compact ? 0 : (isCollapsed ? '0 8px' : '0 12px') }}>
             <button
                 onClick={() => setIsOpen(!isOpen)}
                 style={{
@@ -22,32 +22,32 @@ const SedeSelector = ({ isCollapsed = false }) => {
                     alignItems: 'center',
                     justifyContent: isCollapsed ? 'center' : 'space-between',
                     width: '100%',
-                    padding: '10px 12px',
+                    padding: compact ? '6px 8px' : '10px 12px',
                     background: 'var(--color-gray-50)',
                     border: '1px solid var(--color-gray-200)',
                     borderRadius: '12px',
                     cursor: 'pointer',
-                    fontSize: '14px',
+                    fontSize: compact ? '12px' : '14px',
                     fontWeight: '600',
                     color: 'var(--color-gray-800)',
                     transition: 'all 0.2s ease',
                     overflow: 'hidden'
                 }}
             >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <MapPin size={18} color="var(--color-primary)" />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                    <MapPin size={18} color="var(--color-primary)" style={{ flexShrink: 0 }} />
                     {!isCollapsed && (
                         <span style={{
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
-                            maxWidth: '120px'
+                            maxWidth: compact ? '100%' : '120px'
                         }}>
                             {currentTenant?.name || 'Seleccionar Sede'}
                         </span>
                     )}
                 </div>
-                {!isCollapsed && <ChevronDown size={16} color="#64748b" />}
+                {!isCollapsed && <ChevronDown size={16} color="#64748b" style={{ flexShrink: 0 }} />}
             </button>
 
             {isOpen && (
@@ -59,7 +59,7 @@ const SedeSelector = ({ isCollapsed = false }) => {
                     <div style={{
                         position: 'absolute',
                         top: '100%',
-                        left: isCollapsed ? '72px' : '12px',
+                        left: compact ? 0 : (isCollapsed ? '72px' : '12px'),
                         marginTop: '8px',
                         width: '220px',
                         background: 'white',

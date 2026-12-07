@@ -1079,7 +1079,8 @@ body {
     padding: 0 !important;
   }
 
-  .chat-input-container .message-input {
+  .chat-input-container .message-input,
+  .chat-input-container .message-composer-ghost {
     padding: var(--space-2) var(--space-3) !important;
     min-width: 0;
   }
