@@ -1,16 +1,13 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
-import { MessageSquare, Lock, User, LogIn, AlertCircle, UserPlus, Eye, EyeOff } from 'lucide-react';
+import { MessageSquare, Lock, User, LogIn, AlertCircle, Eye, EyeOff } from 'lucide-react';
 
 const LoginPage = () => {
-    const { login, register } = useAuth();
-    const [isRegistering, setIsRegistering] = useState(false);
+    const { login } = useAuth();
 
     // Form state
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
-    const [name, setName] = useState('');
-    const [email, setEmail] = useState('');
     const [showPassword, setShowPassword] = useState(false);
     const [rememberMe, setRememberMe] = useState(false);
 
@@ -37,13 +34,12 @@ const LoginPage = () => {
             window.history.replaceState({}, document.title, window.location.pathname);
         }
 
-        // 3. Load only if user previously checked "Remember Me" in this NEW system
+        // 3. Load only remembered username (never store plaintext password)
+        localStorage.removeItem('rem_p');
         const remUser = localStorage.getItem('rem_u');
-        const remPass = localStorage.getItem('rem_p');
 
         if (remUser) {
             setUsername(remUser);
-            if (remPass) setPassword(remPass);
             setRememberMe(true);
         }
     }, []);
@@ -54,36 +50,15 @@ const LoginPage = () => {
         setLoading(true);
 
         try {
-            if (isRegistering) {
-                // Register flow
-                if (password.length < 6) {
-                    throw new Error('La contraseña debe tener al menos 6 caracteres');
-                }
-                const result = await register(username, password, name, email);
-                if (result.success) {
-                    // Auto login after register or show message
-                    // For now, let's just switch to login
-                    setIsRegistering(false);
-                    setError(null);
-                    // Could show success message here
-                    alert('Usuario creado exitosamente. Por favor inicia sesión.');
+            const result = await login(username, password, rememberMe);
+            if (result.success) {
+                if (rememberMe) {
+                    localStorage.setItem('rem_u', username);
                 } else {
-                    setError(result.error);
+                    localStorage.removeItem('rem_u');
                 }
             } else {
-                // Login flow
-                const result = await login(username, password, rememberMe);
-                if (result.success) {
-                    if (rememberMe) {
-                        localStorage.setItem('rem_u', username);
-                        localStorage.setItem('rem_p', password);
-                    } else {
-                        localStorage.removeItem('rem_u');
-                        localStorage.removeItem('rem_p');
-                    }
-                } else {
-                    setError(result.error);
-                }
+                setError(result.error);
             }
         } catch (err) {
             setError(err.message);
@@ -138,16 +113,14 @@ const LoginPage = () => {
                         color: '#1f2937',
                         margin: 0
                     }}>
-                        {isRegistering ? 'Crear Cuenta' : 'Bienvenido'}
+                        Bienvenido
                     </h2>
                     <p style={{
                         color: '#6b7280',
                         marginTop: '6px',
                         fontSize: '13px'
                     }}>
-                        {isRegistering
-                            ? 'Regístrate para gestionar conversaciones'
-                            : 'Inicia sesión para continuar'}
+                        Inicia sesión para continuar
                     </p>
                 </div>
 
@@ -177,39 +150,6 @@ const LoginPage = () => {
                     )}
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                        {/* Name (Register only) */}
-                        {isRegistering && (
-                            <div className="form-group">
-                                <label style={{ display: 'block', fontSize: '13px', fontWeight: '500', color: '#374151', marginBottom: '6px' }}>
-                                    Nombre Completo
-                                </label>
-                                <div style={{ position: 'relative' }}>
-                                    <div style={{ position: 'absolute', left: '12px', top: '10px', color: '#9ca3af' }}>
-                                        <User size={18} />
-                                    </div>
-                                    <input
-                                        type="text"
-                                        value={name}
-                                        onChange={(e) => setName(e.target.value)}
-                                        placeholder="Ej: Juan Pérez"
-                                        required={isRegistering}
-                                        style={{
-                                            width: '100%',
-                                            padding: '10px 12px 10px 40px',
-                                            border: '1px solid #d1d5db',
-                                            borderRadius: '8px',
-                                            fontSize: '14px',
-                                            transition: 'border-color 0.2s',
-                                            outline: 'none',
-                                            boxSizing: 'border-box'
-                                        }}
-                                        onFocus={(e) => e.target.style.borderColor = '#4f46e5'}
-                                        onBlur={(e) => e.target.style.borderColor = '#d1d5db'}
-                                    />
-                                </div>
-                            </div>
-                        )}
-
                         <div className="form-group">
                             <label style={{ display: 'block', fontSize: '13px', fontWeight: '500', color: '#374151', marginBottom: '6px' }}>
                                 Usuario
@@ -243,40 +183,6 @@ const LoginPage = () => {
                                 />
                             </div>
                         </div>
-
-                        {/* Email (Register only - optional) */}
-                        {isRegistering && (
-                            <div className="form-group">
-                                <label style={{ display: 'block', fontSize: '13px', fontWeight: '500', color: '#374151', marginBottom: '6px' }}>
-                                    Email (Opcional)
-                                </label>
-                                <div style={{ position: 'relative' }}>
-                                    <div style={{ position: 'absolute', left: '12px', top: '10px', color: '#9ca3af' }}>
-                                        <MessageSquare size={18} />
-                                    </div>
-                                    <input
-                                        type="email"
-                                        name="email_register"
-                                        autoComplete="off"
-                                        value={email}
-                                        onChange={(e) => setEmail(e.target.value)}
-                                        placeholder="correo@ejemplo.com"
-                                        style={{
-                                            width: '100%',
-                                            padding: '10px 12px 10px 40px',
-                                            border: '1px solid #d1d5db',
-                                            borderRadius: '8px',
-                                            fontSize: '14px',
-                                            transition: 'border-color 0.2s',
-                                            outline: 'none',
-                                            boxSizing: 'border-box'
-                                        }}
-                                        onFocus={(e) => e.target.style.borderColor = '#4f46e5'}
-                                        onBlur={(e) => e.target.style.borderColor = '#d1d5db'}
-                                    />
-                                </div>
-                            </div>
-                        )}
 
                         <div className="form-group">
                             <label style={{ display: 'block', fontSize: '13px', fontWeight: '500', color: '#374151', marginBottom: '6px' }}>
@@ -329,20 +235,18 @@ const LoginPage = () => {
                             </div>
                         </div>
 
-                        {!isRegistering && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
-                                <input
-                                    type="checkbox"
-                                    id="rememberMe"
-                                    checked={rememberMe}
-                                    onChange={(e) => setRememberMe(e.target.checked)}
-                                    style={{ cursor: 'pointer' }}
-                                />
-                                <label htmlFor="rememberMe" style={{ fontSize: '13px', color: '#4b5563', cursor: 'pointer' }}>
-                                    Recordarme (Mantener sesión iniciada)
-                                </label>
-                            </div>
-                        )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
+                            <input
+                                type="checkbox"
+                                id="rememberMe"
+                                checked={rememberMe}
+                                onChange={(e) => setRememberMe(e.target.checked)}
+                                style={{ cursor: 'pointer' }}
+                            />
+                            <label htmlFor="rememberMe" style={{ fontSize: '13px', color: '#4b5563', cursor: 'pointer' }}>
+                                Recordarme (Mantener sesión iniciada)
+                            </label>
+                        </div>
                     </div>
 
                     <button
@@ -368,43 +272,11 @@ const LoginPage = () => {
                         }}
                     >
                         {loading ? 'Procesando...' : (
-                            isRegistering ? (
-                                <>
-                                    <UserPlus size={18} /> Registrarse
-                                </>
-                            ) : (
-                                <>
-                                    <LogIn size={18} /> Iniciar Sesión
-                                </>
-                            )
+                            <>
+                                <LogIn size={18} /> Iniciar Sesión
+                            </>
                         )}
                     </button>
-
-                    <div style={{ marginTop: '16px', textAlign: 'center', paddingBottom: '8px' }}>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setIsRegistering(!isRegistering);
-                                setError(null);
-                            }}
-                            style={{
-                                background: 'none',
-                                border: 'none',
-                                color: '#4f46e5',
-                                fontSize: '14px',
-                                fontWeight: '500',
-                                cursor: 'pointer',
-                                textDecoration: 'none',
-                                padding: '8px'
-                            }}
-                            onMouseEnter={(e) => e.target.style.textDecoration = 'underline'}
-                            onMouseLeave={(e) => e.target.style.textDecoration = 'none'}
-                        >
-                            {isRegistering
-                                ? '¿Ya tienes cuenta? Inicia sesión'
-                                : '¿No tienes cuenta? Regístrate'}
-                        </button>
-                    </div>
                 </form>
             </div>
             
@@ -416,7 +288,7 @@ const LoginPage = () => {
                 color: 'rgba(255, 255, 255, 0.6)',
                 paddingBottom: '24px'
             }}>
-                Al ingresar o registrarse, usted acepta nuestros{' '}
+                Al ingresar, usted acepta nuestros{' '}
                 <a 
                     href="/terminosycondiciones" 
                     style={{ 
