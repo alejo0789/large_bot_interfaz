@@ -169,7 +169,7 @@ app.post('/api/receive-message', (req, res, next) => {
 // =============================================
 
 io.on('connection', (socket) => {
-    const { token, tenantSlug } = socket.handshake.auth;
+    const { token, tenantSlug } = socket.handshake.auth || {};
 
     if (!token || !tenantSlug) {
         console.log(`🔌 Connection rejected: missing credentials for socket ${socket.id}`);
@@ -177,7 +177,24 @@ io.on('connection', (socket) => {
         return;
     }
 
-    console.log(`🔌 Client connected to tenant [${tenantSlug}]: ${socket.id}`);
+    const authService = require('./src/services/authService');
+    const decoded = authService.verifyToken(token);
+    if (!decoded) {
+        console.log(`🔌 Connection rejected: invalid or expired JWT for socket ${socket.id}`);
+        socket.disconnect(true);
+        return;
+    }
+
+    if (
+        decoded.role !== 'SUPER_ADMIN' &&
+        (!Array.isArray(decoded.tenants) || !decoded.tenants.includes(tenantSlug))
+    ) {
+        console.log(`🔌 Connection rejected: user ${decoded.username} lacks access to tenant ${tenantSlug}`);
+        socket.disconnect(true);
+        return;
+    }
+
+    console.log(`🔌 Client connected to tenant [${tenantSlug}]: ${socket.id} (${decoded.username})`);
     socket.join(`tenant:${tenantSlug}`);
 
     socket.on('disconnect', () => {

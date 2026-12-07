@@ -19,7 +19,9 @@ const SettingsModal = ({ isOpen, onClose }) => {
     // Profile state
     const [profileName, setProfileName] = useState('');
     const [profileEmail, setProfileEmail] = useState('');
+    const [currentPassword, setCurrentPassword] = useState('');
     const [profilePassword, setProfilePassword] = useState('');
+    const [confirmPassword, setConfirmPassword] = useState('');
     const [profileError, setProfileError] = useState('');
 
     // WhatsApp connection state
@@ -50,7 +52,9 @@ const SettingsModal = ({ isOpen, onClose }) => {
             if (user) {
                 setProfileName(user.name || '');
                 setProfileEmail(user.email || '');
+                setCurrentPassword('');
                 setProfilePassword('');
+                setConfirmPassword('');
                 setProfileError('');
             }
         } else {
@@ -344,11 +348,22 @@ const SettingsModal = ({ isOpen, onClose }) => {
         try {
             const body = { name: profileName, email: profileEmail };
             if (profilePassword.trim()) {
-                if (profilePassword.length < 6) {
-                    setProfileError('La contraseña debe tener al menos 6 caracteres');
+                if (!currentPassword) {
+                    setProfileError('Debes ingresar tu contraseña actual para cambiarla');
                     setIsLoading(false);
                     return;
                 }
+                if (profilePassword.length < 8 || !/[A-Z]/.test(profilePassword) || !/[a-z]/.test(profilePassword) || !/[0-9]/.test(profilePassword)) {
+                    setProfileError('La nueva contraseña debe tener mínimo 8 caracteres, mayúscula, minúscula y número');
+                    setIsLoading(false);
+                    return;
+                }
+                if (profilePassword !== confirmPassword) {
+                    setProfileError('Las contraseñas no coinciden');
+                    setIsLoading(false);
+                    return;
+                }
+                body.currentPassword = currentPassword;
                 body.password = profilePassword;
             }
 
@@ -360,7 +375,9 @@ const SettingsModal = ({ isOpen, onClose }) => {
             const data = await res.json();
             if (res.ok) {
                 setSuccessMsg('Perfil actualizado correctamente');
+                setCurrentPassword('');
                 setProfilePassword('');
+                setConfirmPassword('');
                 if (data.user) {
                     updateProfile(data.user);
                 }
@@ -853,6 +870,20 @@ const SettingsModal = ({ isOpen, onClose }) => {
                             </div>
 
                             <div style={{ marginTop: '8px' }}>
+                                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '6px', color: 'var(--color-gray-700)' }}>Contraseña Actual</label>
+                                <div style={{ position: 'relative' }}>
+                                    <Lock size={16} style={{ position: 'absolute', left: '10px', top: '10px', color: 'var(--color-gray-400)' }} />
+                                    <input
+                                        type="password"
+                                        value={currentPassword}
+                                        onChange={e => setCurrentPassword(e.target.value)}
+                                        placeholder="Requerida solo si cambias la contraseña"
+                                        style={{ width: '100%', padding: '8px 12px 8px 32px', borderRadius: '6px', border: '1px solid var(--color-gray-300)', fontSize: '0.9rem' }}
+                                    />
+                                </div>
+                            </div>
+
+                            <div style={{ marginTop: '4px' }}>
                                 <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '6px', color: 'var(--color-gray-700)' }}>Nueva Contraseña</label>
                                 <div style={{ position: 'relative' }}>
                                     <Lock size={16} style={{ position: 'absolute', left: '10px', top: '10px', color: 'var(--color-gray-400)' }} />
@@ -860,7 +891,21 @@ const SettingsModal = ({ isOpen, onClose }) => {
                                         type="password"
                                         value={profilePassword}
                                         onChange={e => setProfilePassword(e.target.value)}
-                                        placeholder="Dejar en blanco para no cambiar"
+                                        placeholder="Mín. 8 caracteres, Mayús, minús y número"
+                                        style={{ width: '100%', padding: '8px 12px 8px 32px', borderRadius: '6px', border: '1px solid var(--color-gray-300)', fontSize: '0.9rem' }}
+                                    />
+                                </div>
+                            </div>
+
+                            <div style={{ marginTop: '4px' }}>
+                                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, marginBottom: '6px', color: 'var(--color-gray-700)' }}>Confirmar Nueva Contraseña</label>
+                                <div style={{ position: 'relative' }}>
+                                    <Lock size={16} style={{ position: 'absolute', left: '10px', top: '10px', color: 'var(--color-gray-400)' }} />
+                                    <input
+                                        type="password"
+                                        value={confirmPassword}
+                                        onChange={e => setConfirmPassword(e.target.value)}
+                                        placeholder="Repite la nueva contraseña"
                                         style={{ width: '100%', padding: '8px 12px 8px 32px', borderRadius: '6px', border: '1px solid var(--color-gray-300)', fontSize: '0.9rem' }}
                                     />
                                 </div>

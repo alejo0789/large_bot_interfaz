@@ -101,6 +101,28 @@ router.post('/users', asyncHandler(async (req, res) => {
 }));
 
 // ─────────────────────────────────────────────
+// PATCH /api/admin/users/:id/password
+// Reset a user's password (SUPER_ADMIN or SEDE_ADMIN)
+// Body: { password }
+// ─────────────────────────────────────────────
+router.patch('/users/:id/password', asyncHandler(async (req, res) => {
+    const userId = req.params.id;
+    const { password } = req.body;
+    const { role: callerRole, id: callerId } = req.adminUser;
+
+    if (!password) {
+        throw new AppError('La nueva contraseña es requerida', 400);
+    }
+
+    const result = await authService.resetUserPassword(userId, password, callerRole, callerId);
+    if (!result.success) {
+        throw new AppError(result.error, result.code || 400);
+    }
+
+    res.json({ success: true, message: 'Contraseña actualizada correctamente' });
+}));
+
+// ─────────────────────────────────────────────
 // PATCH /api/admin/users/:id/status
 // Toggle active/inactive
 // Body: { isActive: true|false }
