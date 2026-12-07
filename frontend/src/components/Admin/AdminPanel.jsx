@@ -5,7 +5,7 @@ import { useTenant } from '../../hooks/useTenant';
 import {
     Users, UserPlus, Shield, Building2, Trash2, Eye, EyeOff,
     X, Check, AlertCircle, Search, RotateCw, PlusCircle, Wifi, WifiOff,
-    Settings, MessageSquare, Zap, Copy, ExternalLink, Globe, Database
+    Settings, MessageSquare, Zap, Copy, ExternalLink, Globe, Database, Key
 } from 'lucide-react';
 import CreateSedeModal from './CreateSedeModal';
 
@@ -514,6 +514,108 @@ const WhatsAppConfigModal = ({ tenant, onClose, onSaved, showToast }) => {
     );
 };
 
+// ─── Modal Cambiar Contraseña ─────────────────────────────────────────────────
+const ChangePasswordModal = ({ targetUser, onClose, showToast }) => {
+    const { token } = useAuth();
+    const [password, setPassword] = useState('');
+    const [confirmPassword, setConfirmPassword] = useState('');
+    const [showPass, setShowPass] = useState(false);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState('');
+
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+        setError('');
+        if (password.length < 8 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password)) {
+            setError('Debe tener mínimo 8 caracteres, mayúscula, minúscula y número.');
+            return;
+        }
+        if (password !== confirmPassword) {
+            setError('Las contraseñas no coinciden.');
+            return;
+        }
+        setLoading(true);
+        try {
+            const res = await fetch(`${API_URL}/api/admin/users/${targetUser.id}/password`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({ password })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                setError(data.error || 'Error al cambiar contraseña');
+                return;
+            }
+            showToast(`Contraseña actualizada para @${targetUser.username}`, 'success');
+            onClose();
+        } catch {
+            setError('Error de conexión con el servidor');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    return (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
+            <div style={{ background: 'white', borderRadius: '14px', width: '100%', maxWidth: '420px', boxShadow: '0 20px 60px rgba(0,0,0,0.25)', overflow: 'hidden' }}>
+                <div style={{ background: 'linear-gradient(135deg, #0f172a, #1e293b)', padding: '18px 22px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'white' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontWeight: 700, fontSize: '15px' }}>
+                        <Key size={18} />
+                        Cambiar clave: @{targetUser.username}
+                    </div>
+                    <button onClick={onClose} style={{ background: 'rgba(255,255,255,0.15)', border: 'none', borderRadius: '8px', padding: '5px', color: 'white', cursor: 'pointer' }}>
+                        <X size={16} />
+                    </button>
+                </div>
+                <form onSubmit={handleSubmit} style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    {error && (
+                        <div style={{ background: '#fee2e2', border: '1px solid #fca5a5', borderRadius: '8px', padding: '10px 12px', color: '#dc2626', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <AlertCircle size={15} /> {error}
+                        </div>
+                    )}
+                    <div>
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#374151', marginBottom: '5px' }}>Nueva contraseña *</label>
+                        <div style={{ position: 'relative' }}>
+                            <input
+                                type={showPass ? 'text' : 'password'}
+                                value={password}
+                                onChange={e => setPassword(e.target.value)}
+                                placeholder="Mín. 8 caracteres, Mayús, minús y número"
+                                autoFocus
+                                style={{ width: '100%', padding: '9px 36px 9px 12px', border: '1px solid #d1d5db', borderRadius: '8px', fontSize: '14px', boxSizing: 'border-box' }}
+                            />
+                            <button type="button" onClick={() => setShowPass(s => !s)} style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: '#6b7280' }}>
+                                {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                            </button>
+                        </div>
+                    </div>
+                    <div>
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#374151', marginBottom: '5px' }}>Confirmar contraseña *</label>
+                        <input
+                            type={showPass ? 'text' : 'password'}
+                            value={confirmPassword}
+                            onChange={e => setConfirmPassword(e.target.value)}
+                            placeholder="Repite la nueva contraseña"
+                            style={{ width: '100%', padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: '8px', fontSize: '14px', boxSizing: 'border-box' }}
+                        />
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#6b7280' }}>
+                        Requisitos: mínimo 8 caracteres, al menos 1 mayúscula, 1 minúscula y 1 número.
+                    </div>
+                    <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '4px' }}>
+                        <button type="button" onClick={onClose} style={{ padding: '9px 16px', borderRadius: '8px', border: '1px solid #d1d5db', background: 'white', cursor: 'pointer', fontWeight: 600, color: '#374151' }}>
+                            Cancelar
+                        </button>
+                        <button type="submit" disabled={loading} style={{ padding: '9px 18px', borderRadius: '8px', border: 'none', background: '#4f46e5', color: 'white', cursor: loading ? 'wait' : 'pointer', fontWeight: 600, opacity: loading ? 0.7 : 1 }}>
+                            {loading ? 'Guardando...' : 'Actualizar clave'}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    );
+};
+
 // ─── AdminPanel Principal ─────────────────────────────────────────────────────
 const AdminPanel = ({ isMobile, onNavigateTab }) => {
     const { user, token, refreshUser } = useAuth();
@@ -535,6 +637,7 @@ const AdminPanel = ({ isMobile, onNavigateTab }) => {
     const [cleanupDays, setCleanupDays] = useState(30);
     const [cleanupTypes, setCleanupTypes] = useState(['image', 'audio', 'video']);
     const [whatsappConfigTenant, setWhatsappConfigTenant] = useState(null); // tenant to configure
+    const [passwordTargetUser, setPasswordTargetUser] = useState(null);
 
     const isSuperAdmin = user?.role === 'SUPER_ADMIN';
     const isSedeAdmin = user?.role === 'SEDE_ADMIN';
@@ -963,17 +1066,26 @@ const AdminPanel = ({ isMobile, onNavigateTab }) => {
 
                                         {/* Acciones */}
                                         <td style={{ padding: '14px 16px' }}>
-                                            {u.id !== user?.id ? (
-                                                <button onClick={() => setConfirmDelete(u.id)} title="Eliminar usuario"
-                                                    style={{ background: '#fee2e2', border: 'none', borderRadius: '7px', padding: '7px 10px', cursor: 'pointer', color: '#dc2626', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 600 }}
-                                                    onMouseEnter={e => e.currentTarget.style.background = '#fecaca'}
-                                                    onMouseLeave={e => e.currentTarget.style.background = '#fee2e2'}
-                                                >
-                                                    <Trash2 size={14} /> Eliminar
-                                                </button>
-                                            ) : (
-                                                <span style={{ fontSize: '12px', color: '#9ca3af', fontStyle: 'italic' }}>Tú</span>
-                                            )}
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                                {(isSuperAdmin || u.role !== 'SUPER_ADMIN') && (
+                                                    <button onClick={() => setPasswordTargetUser(u)} title="Cambiar contraseña"
+                                                        style={{ background: '#eef2ff', border: 'none', borderRadius: '7px', padding: '7px 10px', cursor: 'pointer', color: '#4f46e5', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 600 }}
+                                                    >
+                                                        <Key size={14} /> Clave
+                                                    </button>
+                                                )}
+                                                {u.id !== user?.id ? (
+                                                    <button onClick={() => setConfirmDelete(u.id)} title="Eliminar usuario"
+                                                        style={{ background: '#fee2e2', border: 'none', borderRadius: '7px', padding: '7px 10px', cursor: 'pointer', color: '#dc2626', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 600 }}
+                                                        onMouseEnter={e => e.currentTarget.style.background = '#fecaca'}
+                                                        onMouseLeave={e => e.currentTarget.style.background = '#fee2e2'}
+                                                    >
+                                                        <Trash2 size={14} /> Eliminar
+                                                    </button>
+                                                ) : (
+                                                    <span style={{ fontSize: '12px', color: '#9ca3af', fontStyle: 'italic' }}>Tú</span>
+                                                )}
+                                            </div>
                                         </td>
                                     </tr>
                                 ))}
@@ -1015,6 +1127,17 @@ const AdminPanel = ({ isMobile, onNavigateTab }) => {
                             setTenants(prev => [...prev, newTenant]);
                             setSelectedSede(newTenant.slug);
                         }}
+                        showToast={showToast}
+                    />
+                </Portal>
+            )}
+
+            {/* Modal cambiar contraseña */}
+            {passwordTargetUser && (
+                <Portal>
+                    <ChangePasswordModal
+                        targetUser={passwordTargetUser}
+                        onClose={() => setPasswordTargetUser(null)}
                         showToast={showToast}
                     />
                 </Portal>

@@ -15,7 +15,10 @@ const requireApiKey = (req, res, next) => {
     // Si no hay key configurada en el servidor, mostrar advertencia pero dejar pasar (modo desarrollo)
     // Opcional: Podríamos bloquearlo siempre, pero por seguridad es mejor exigir la configuración.
     if (!systemKey) {
-        console.warn('⚠️ ADVERTENCIA DE SEGURIDAD: SYSTEM_API_KEY no está configurada en el servidor. El endpoint está público.');
+        if (process.env.NODE_ENV === 'production') {
+            return next(new AppError('Configuración de seguridad incompleta en el servidor (SYSTEM_API_KEY faltante).', 500));
+        }
+        console.warn('⚠️ ADVERTENCIA DE SEGURIDAD: SYSTEM_API_KEY no está configurada en el servidor. El endpoint está público en desarrollo.');
         return next();
     }
 

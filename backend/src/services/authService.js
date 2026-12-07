@@ -3,8 +3,28 @@ const jwt = require('jsonwebtoken');
 const { dbManager } = require('../config/database');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'chatbot_secret_key_change_in_production';
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+    console.error('🚨 CRITICAL SECURITY WARNING: JWT_SECRET is not configured in production!');
+}
 const JWT_EXPIRES_IN = '12h';
-const SALT_ROUNDS = 10;
+const SALT_ROUNDS = 12;
+const WEAK_PASSWORDS = new Set(['admin1234', 'admin123', '12345678', '123456789', 'password', 'password123', 'qwerty123']);
+
+function validatePasswordStrength(password, username = '') {
+    if (typeof password !== 'string' || password.length < 8) {
+        return { valid: false, error: 'La contraseña debe tener al menos 8 caracteres' };
+    }
+    if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password)) {
+        return { valid: false, error: 'La contraseña debe incluir mayúsculas, minúsculas y números' };
+    }
+    if (username && password.toLowerCase() === String(username).trim().toLowerCase()) {
+        return { valid: false, error: 'La contraseña no puede ser igual al nombre de usuario' };
+    }
+    if (WEAK_PASSWORDS.has(password.toLowerCase())) {
+        return { valid: false, error: 'La contraseña elegida es demasiado común o débil' };
+    }
+    return { valid: true };
+}
 
 class AuthService {
     /**
@@ -20,13 +40,13 @@ class AuthService {
                 [username]
             );
 
-            if (rows.length === 0) return { success: false, error: 'Usuario no encontrado' };
+            if (rows.length === 0) return { success: false, error: 'Usuario o contraseña incorrectos' };
 
             const user = rows[0];
             if (!user.is_active) return { success: false, error: 'Usuario desactivado' };
 
             const validPassword = await bcrypt.compare(password, user.password_hash);
-            if (!validPassword) return { success: false, error: 'Contraseña incorrecta' };
+            if (!validPassword) return { success: false, error: 'Usuario o contraseña incorrectos' };
 
             // Get associated tenants (prioritize 'cali' and main sedes before marketing)
             const tenantsResult = await masterPool.query(
@@ -76,6 +96,9 @@ class AuthService {
 
     async register(username, password, name, email = null, role = 'OPERATOR') {
         try {
+            const strength = validatePasswordStrength(password, username);
+            if (!strength.valid) return { success: false, error: strength.error };
+
             const masterPool = dbManager.masterPool;
             const existing = await masterPool.query('SELECT id FROM users WHERE username = $1', [username]);
             if (existing.rows.length > 0) return { success: false, error: 'El usuario ya existe' };
@@ -140,15 +163,30 @@ class AuthService {
         return rows;
     }
 
-    async updateAgent(id, { name, email, password }) {
+    async updateAgent(id, { name, email, password, currentPassword }) {
         const masterPool = dbManager.masterPool;
         const updates = [];
         const params = [];
         let paramIndex = 1;
 
         if (name) { updates.push(`full_name = $${paramIndex++}`); params.push(name); }
-        if (email) { updates.push(`email = $${paramIndex++}`); params.push(email); }
+        if (email !== undefined) { updates.push(`email = $${paramIndex++}`); params.push(email || null); }
         if (password) {
+            const { rows: userRows } = await masterPool.query(
+                'SELECT username, password_hash FROM users WHERE id = $1',
+                [id]
+            );
+            if (userRows.length === 0) return { success: false, error: 'Usuario no encontrado' };
+            if (!currentPassword) {
+                return { success: false, error: 'Debes ingresar tu contraseña actual para cambiarla' };
+            }
+            const validCurrent = await bcrypt.compare(currentPassword, userRows[0].password_hash);
+            if (!validCurrent) {
+                return { success: false, error: 'La contraseña actual es incorrecta' };
+            }
+            const strength = validatePasswordStrength(password, userRows[0].username);
+            if (!strength.valid) return { success: false, error: strength.error };
+
             const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
             updates.push(`password_hash = $${paramIndex++}`);
             params.push(passwordHash);
@@ -263,8 +301,9 @@ class AuthService {
         const { rows: existing } = await masterPool.query('SELECT id FROM users WHERE username = $1', [username]);
         if (existing.length > 0) return { success: false, error: 'El nombre de usuario ya existe' };
 
-        if (!password || password.length < 6) {
-            return { success: false, error: 'La contraseña debe tener al menos 6 caracteres' };
+        const strength = validatePasswordStrength(password, username);
+        if (!strength.valid) {
+            return { success: false, error: strength.error };
         }
 
         const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
@@ -295,6 +334,44 @@ class AuthService {
         }
     }
 
+    /** Reset password for a user (admin action) */
+    async resetUserPassword(userId, newPassword, callerRole, callerUserId) {
+        const masterPool = dbManager.masterPool;
+        const { rows: targetRows } = await masterPool.query(
+            'SELECT id, username, role FROM users WHERE id = $1',
+            [userId]
+        );
+        if (targetRows.length === 0) {
+            return { success: false, error: 'Usuario no encontrado', code: 404 };
+        }
+        const target = targetRows[0];
+
+        if (callerRole === 'SEDE_ADMIN') {
+            if (target.role === 'SUPER_ADMIN') {
+                return { success: false, error: 'No tienes permiso para cambiar la clave de un SUPER_ADMIN', code: 403 };
+            }
+            if (parseInt(userId) !== parseInt(callerUserId)) {
+                const { rows } = await masterPool.query(`
+                    SELECT 1 FROM user_tenants ut1
+                    JOIN user_tenants ut2 ON ut1.tenant_id = ut2.tenant_id
+                    WHERE ut1.user_id = $1 AND ut2.user_id = $2
+                `, [callerUserId, userId]);
+                if (rows.length === 0) {
+                    return { success: false, error: 'Sin permiso para modificar este usuario', code: 403 };
+                }
+            }
+        }
+
+        const strength = validatePasswordStrength(newPassword, target.username);
+        if (!strength.valid) {
+            return { success: false, error: strength.error, code: 400 };
+        }
+
+        const passwordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);
+        await masterPool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [passwordHash, userId]);
+        return { success: true };
+    }
+
     /** Toggle active status */
     async updateUserStatus(userId, isActive, callerRole, callerUserId) {
         const masterPool = dbManager.masterPool;
@@ -304,6 +381,10 @@ class AuthService {
         }
 
         if (callerRole === 'SEDE_ADMIN') {
+            const { rows: targetRows } = await masterPool.query('SELECT role FROM users WHERE id = $1', [userId]);
+            if (targetRows[0]?.role === 'SUPER_ADMIN') {
+                return { success: false, error: 'Sin permiso para modificar un SUPER_ADMIN', code: 403 };
+            }
             const { rows } = await masterPool.query(`
                 SELECT 1 FROM user_tenants ut1
                 JOIN user_tenants ut2 ON ut1.tenant_id = ut2.tenant_id
@@ -325,6 +406,10 @@ class AuthService {
         }
 
         if (callerRole === 'SEDE_ADMIN') {
+            const { rows: targetRows } = await masterPool.query('SELECT role FROM users WHERE id = $1', [userId]);
+            if (targetRows[0]?.role === 'SUPER_ADMIN') {
+                return { success: false, error: 'Sin permiso para eliminar un SUPER_ADMIN', code: 403 };
+            }
             const { rows } = await masterPool.query(`
                 SELECT 1 FROM user_tenants ut1
                 JOIN user_tenants ut2 ON ut1.tenant_id = ut2.tenant_id

@@ -12,6 +12,14 @@ const jwtAuth = (req, res, next) => {
         if (!decoded) {
             return res.status(401).json({ error: 'Sesion expirada o token invalido' });
         }
+        if (
+            req.tenant?.slug &&
+            req.tenant.slug !== 'global' &&
+            decoded.role !== 'SUPER_ADMIN' &&
+            (!Array.isArray(decoded.tenants) || !decoded.tenants.includes(req.tenant.slug))
+        ) {
+            return res.status(403).json({ error: 'No tienes acceso a esta sede' });
+        }
         req.user = decoded;
         return next();
     }
