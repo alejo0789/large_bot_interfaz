@@ -1649,7 +1649,6 @@ const AuthenticatedApp = () => {
             <ForwardContactsModal
                 isOpen={showForwardContactsModal}
                 onClose={() => setShowForwardContactsModal(false)}
-                conversations={conversations}
                 onSend={handleForwardSend}
                 messagesToForward={selectedMessagesToForward}
             />
