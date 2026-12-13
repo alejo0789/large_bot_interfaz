@@ -648,25 +648,37 @@ router.post('/bulk-send', asyncHandler(async (req, res) => {
                     );
 
                     const phoneList = successPhones.map(r => r.phone);
+                    const targetAiState = recoveryAiEnabled ? 'ai_active' : 'agent_active';
                     if (shouldSetRecoveryAi && shouldHighlight) {
                         await ctx.db.query(
                             `UPDATE conversations
                              SET ai_enabled = $1,
-                                 highlight_color = $2,
-                                 highlight_label = $3
-                             WHERE phone = ANY($4::text[])`,
-                            [recoveryAiEnabled, finalHighlightColor, finalCampaignLabel, phoneList]
+                                 conversation_state = $2,
+                                 agent_id = CASE WHEN $1 = true THEN NULL ELSE agent_id END,
+                                 taken_by_agent_at = CASE WHEN $1 = true THEN NULL ELSE taken_by_agent_at END,
+                                 highlight_color = $3,
+                                 highlight_label = $4,
+                                 updated_at = NOW()
+                             WHERE phone = ANY($5::text[])`,
+                            [recoveryAiEnabled, targetAiState, finalHighlightColor, finalCampaignLabel, phoneList]
                         );
                     } else if (shouldSetRecoveryAi) {
                         await ctx.db.query(
-                            `UPDATE conversations SET ai_enabled = $1 WHERE phone = ANY($2::text[])`,
-                            [recoveryAiEnabled, phoneList]
+                            `UPDATE conversations
+                             SET ai_enabled = $1,
+                                 conversation_state = $2,
+                                 agent_id = CASE WHEN $1 = true THEN NULL ELSE agent_id END,
+                                 taken_by_agent_at = CASE WHEN $1 = true THEN NULL ELSE taken_by_agent_at END,
+                                 updated_at = NOW()
+                             WHERE phone = ANY($3::text[])`,
+                            [recoveryAiEnabled, targetAiState, phoneList]
                         );
                     } else if (shouldHighlight) {
                         await ctx.db.query(
                             `UPDATE conversations
                              SET highlight_color = $1,
-                                 highlight_label = $2
+                                 highlight_label = $2,
+                                 updated_at = NOW()
                              WHERE phone = ANY($3::text[])`,
                             [finalHighlightColor, finalCampaignLabel, phoneList]
                         );
@@ -678,7 +690,7 @@ router.post('/bulk-send', asyncHandler(async (req, res) => {
                         successPhones.forEach(r => {
                             io.to(`tenant:${tenantSlug}:conversations:list`).emit('conversation-updated', {
                                 phone: r.phone,
-                                ...(shouldSetRecoveryAi ? { ai_enabled: recoveryAiEnabled } : {}),
+                                ...(shouldSetRecoveryAi ? { ai_enabled: recoveryAiEnabled, conversation_state: targetAiState } : {}),
                                 ...(shouldHighlight ? { highlight_color: finalHighlightColor, highlight_label: finalCampaignLabel } : {})
                             });
                         });
