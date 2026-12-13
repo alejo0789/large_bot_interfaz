@@ -416,6 +416,18 @@ const WaBulkOfficial = ({ conversations, tags, initialImportedPhones = null, onI
     const [stats, setStats] = useState(0);
     const [createCampaign, setCreateCampaign] = useState(false);
     const [campaignName, setCampaignName] = useState('');
+    const [recoveryAiEnabled, setRecoveryAiEnabled] = useState(false);
+    const [highlightConversations, setHighlightConversations] = useState(false);
+    const [highlightColor, setHighlightColor] = useState('#7c3aed');
+
+    const HIGHLIGHT_COLORS = [
+        { hex: '#7c3aed', name: 'Morado' },
+        { hex: '#f59e0b', name: 'Ámbar' },
+        { hex: '#ec4899', name: 'Rosa' },
+        { hex: '#2563eb', name: 'Azul' },
+        { hex: '#059669', name: 'Verde' },
+        { hex: '#dc2626', name: 'Rojo' }
+    ];
 
     // Load templates and stats
     useEffect(() => {
@@ -497,6 +509,9 @@ const WaBulkOfficial = ({ conversations, tags, initialImportedPhones = null, onI
                     tagId: selectionMode === 'tag' ? selectedTagId : null,
                     createCampaign,
                     campaignName: createCampaign ? (campaignName?.trim() || selectedTemplate?.name) : null,
+                    recoveryAiEnabled: createCampaign ? recoveryAiEnabled : null,
+                    highlightConversations: createCampaign ? highlightConversations : false,
+                    highlightColor: createCampaign && highlightConversations ? highlightColor : null,
                     recipients: selectionMode === 'manual' 
                         ? selectedPhones.map(p => ({ phone: p })) 
                         : selectionMode === 'import'
@@ -620,6 +635,86 @@ const WaBulkOfficial = ({ conversations, tags, initialImportedPhones = null, onI
                                         style={{ width: '100%', padding: '10px 14px', border: '1px solid #c4b5fd', borderRadius: 8, fontSize: 14, outline: 'none', boxSizing: 'border-box', color: '#4c1d95', fontWeight: 500 }}
                                     />
                                     <p style={{ fontSize: 12, color: '#6d28d9', margin: '8px 0 0' }}>Este es el nombre con el que verás los resultados de éxito o respuestas en el panel de métricas.</p>
+
+                                    <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed #c4b5fd', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                                        {/* Activar IA de recuperación */}
+                                        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', userSelect: 'none' }}>
+                                            <input
+                                                type="checkbox"
+                                                checked={recoveryAiEnabled}
+                                                onChange={(e) => setRecoveryAiEnabled(e.target.checked)}
+                                                style={{ width: 16, height: 16, marginTop: 2, cursor: 'pointer', accentColor: '#7c3aed' }}
+                                            />
+                                            <div>
+                                                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#4c1d95' }}>
+                                                    🤖 Activar IA de recuperación
+                                                </div>
+                                                <div style={{ fontSize: 12, color: '#6d28d9', marginTop: 2 }}>
+                                                    {recoveryAiEnabled
+                                                        ? 'La IA se activará para responder automáticamente cuando estos clientes contesten.'
+                                                        : 'La IA se desactivará en estas conversaciones para atención manual.'}
+                                                </div>
+                                            </div>
+                                        </label>
+
+                                        {/* Resaltar conversaciones de esta campaña */}
+                                        <div>
+                                            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', userSelect: 'none' }}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={highlightConversations}
+                                                    onChange={(e) => setHighlightConversations(e.target.checked)}
+                                                    style={{ width: 16, height: 16, marginTop: 2, cursor: 'pointer', accentColor: highlightColor }}
+                                                />
+                                                <div>
+                                                    <div style={{ fontSize: 13.5, fontWeight: 700, color: '#4c1d95' }}>
+                                                        ✨ Resaltar conversaciones de esta campaña
+                                                    </div>
+                                                    <div style={{ fontSize: 12, color: '#6d28d9', marginTop: 2 }}>
+                                                        Aparecerán con un color distintivo y la etiqueta de la campaña en la lista de chats.
+                                                    </div>
+                                                </div>
+                                            </label>
+
+                                            {highlightConversations && (
+                                                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 10, paddingLeft: 26 }}>
+                                                    <span style={{ fontSize: 12, fontWeight: 600, color: '#5b21b6' }}>Color:</span>
+                                                    {HIGHLIGHT_COLORS.map((c) => (
+                                                        <button
+                                                            key={c.hex}
+                                                            type="button"
+                                                            title={c.name}
+                                                            onClick={() => setHighlightColor(c.hex)}
+                                                            style={{
+                                                                width: 24,
+                                                                height: 24,
+                                                                borderRadius: '50%',
+                                                                border: highlightColor === c.hex ? '3px solid #111827' : '2px solid white',
+                                                                boxShadow: '0 0 0 1px rgba(0,0,0,0.2)',
+                                                                background: c.hex,
+                                                                cursor: 'pointer',
+                                                                padding: 0
+                                                            }}
+                                                        />
+                                                    ))}
+                                                    <span
+                                                        style={{
+                                                            marginLeft: 4,
+                                                            padding: '2px 8px',
+                                                            borderRadius: 6,
+                                                            fontSize: 11,
+                                                            fontWeight: 700,
+                                                            background: `${highlightColor}1a`,
+                                                            color: highlightColor,
+                                                            borderLeft: `3px solid ${highlightColor}`
+                                                        }}
+                                                    >
+                                                        Vista previa: {campaignName?.trim() || selectedTemplate?.name || 'Campaña'}
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
                                 </div>
                             )}
                         </div>

@@ -169,9 +169,19 @@ router.post('/bulk-send', asyncHandler(async (req, res) => {
         templateText = '',
         createCampaign = true,
         campaignName = null,
+        recoveryAiEnabled = null,
+        highlightConversations = false,
+        highlightColor = '#7c3aed',
         startDate = null,
         endDate = null
     } = req.body;
+
+    const finalHighlightColor = (highlightConversations && /^#[0-9a-fA-F]{6}$/.test(String(highlightColor || '')))
+        ? String(highlightColor)
+        : '#7c3aed';
+    const shouldSetRecoveryAi = Boolean(createCampaign && typeof recoveryAiEnabled === 'boolean');
+    const shouldHighlight = Boolean(createCampaign && highlightConversations);
+    const finalCampaignLabel = (campaignName && String(campaignName).trim()) ? String(campaignName).trim() : templateName;
 
     if (!templateName || !templateLanguage) {
         throw new AppError('templateName y templateLanguage son requeridos', 400);
@@ -544,6 +554,11 @@ router.post('/bulk-send', asyncHandler(async (req, res) => {
                         sent_by VARCHAR(100)
                     );
                     ALTER TABLE bulk_campaigns ADD COLUMN IF NOT EXISTS campaign_name VARCHAR(255);
+                    ALTER TABLE bulk_campaigns ADD COLUMN IF NOT EXISTS recovery_ai_enabled BOOLEAN DEFAULT false;
+                    ALTER TABLE bulk_campaigns ADD COLUMN IF NOT EXISTS highlight_conversations BOOLEAN DEFAULT false;
+                    ALTER TABLE bulk_campaigns ADD COLUMN IF NOT EXISTS highlight_color VARCHAR(20);
+                    ALTER TABLE conversations ADD COLUMN IF NOT EXISTS highlight_color VARCHAR(20);
+                    ALTER TABLE conversations ADD COLUMN IF NOT EXISTS highlight_label VARCHAR(255);
                     CREATE TABLE IF NOT EXISTS bulk_campaign_recipients (
                         id SERIAL PRIMARY KEY,
                         campaign_id INTEGER REFERENCES bulk_campaigns(id) ON DELETE CASCADE,
@@ -559,12 +574,24 @@ router.post('/bulk-send', asyncHandler(async (req, res) => {
                 const finalCampaignName = campaignName && campaignName.trim() ? campaignName.trim() : templateName;
 
                 const { rows: campRows } = await ctx.db.query(
-                    'INSERT INTO bulk_campaigns (template_name, campaign_name, template_language, sent_count, failed_count) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-                    [templateName, finalCampaignName, templateLanguage, sent, failed]
+                    `INSERT INTO bulk_campaigns (
+                        template_name, campaign_name, template_language, sent_count, failed_count,
+                        recovery_ai_enabled, highlight_conversations, highlight_color
+                     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+                    [
+                        templateName,
+                        finalCampaignName,
+                        templateLanguage,
+                        sent,
+                        failed,
+                        Boolean(shouldSetRecoveryAi && recoveryAiEnabled),
+                        shouldHighlight,
+                        shouldHighlight ? finalHighlightColor : null
+                    ]
                 );
                 const campaignId = campRows[0].id;
 
-                // Batch insert recipients
+                // Batch insert recipients + apply recovery AI & conversation highlight
                 if (successPhones.length > 0) {
                     const values = successPhones.map((_, i) => `($1, $${i*2+2}, $${i*2+3})`).join(', ');
                     const params = [campaignId];
@@ -573,6 +600,43 @@ router.post('/bulk-send', asyncHandler(async (req, res) => {
                         `INSERT INTO bulk_campaign_recipients (campaign_id, phone, contact_name) VALUES ${values} ON CONFLICT DO NOTHING`,
                         params
                     );
+
+                    const phoneList = successPhones.map(r => r.phone);
+                    if (shouldSetRecoveryAi && shouldHighlight) {
+                        await ctx.db.query(
+                            `UPDATE conversations
+                             SET ai_enabled = $1,
+                                 highlight_color = $2,
+                                 highlight_label = $3
+                             WHERE phone = ANY($4::text[])`,
+                            [recoveryAiEnabled, finalHighlightColor, finalCampaignLabel, phoneList]
+                        );
+                    } else if (shouldSetRecoveryAi) {
+                        await ctx.db.query(
+                            `UPDATE conversations SET ai_enabled = $1 WHERE phone = ANY($2::text[])`,
+                            [recoveryAiEnabled, phoneList]
+                        );
+                    } else if (shouldHighlight) {
+                        await ctx.db.query(
+                            `UPDATE conversations
+                             SET highlight_color = $1,
+                                 highlight_label = $2
+                             WHERE phone = ANY($3::text[])`,
+                            [finalHighlightColor, finalCampaignLabel, phoneList]
+                        );
+                    }
+
+                    // Notify open sidebars in real time
+                    const io = req.app?.get('io');
+                    if (io && tenantSlug && (shouldSetRecoveryAi || shouldHighlight)) {
+                        successPhones.forEach(r => {
+                            io.to(`tenant:${tenantSlug}:conversations:list`).emit('conversation-updated', {
+                                phone: r.phone,
+                                ...(shouldSetRecoveryAi ? { ai_enabled: recoveryAiEnabled } : {}),
+                                ...(shouldHighlight ? { highlight_color: finalHighlightColor, highlight_label: finalCampaignLabel } : {})
+                            });
+                        });
+                    }
                 }
                 console.log(`📊 Campaign #${campaignId} created (${finalCampaignName}): ${successPhones.length} recipients tracked`);
             } catch (campErr) {

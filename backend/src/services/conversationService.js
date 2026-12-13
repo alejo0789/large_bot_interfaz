@@ -6,6 +6,23 @@
 const { pool } = require('../config/database');
 const settingsService = require('./settingsService');
 const { normalizePhone } = require('../utils/phoneUtils');
+const { tenantContext } = require('../utils/tenantContext');
+
+// Track which tenant DB pools have had highlight columns ensured
+const ensuredHighlightPools = new Set();
+async function ensureHighlightColumns() {
+    const tenantSlug = tenantContext.getStore()?.tenant?.slug || 'default';
+    if (ensuredHighlightPools.has(tenantSlug)) return;
+    try {
+        await pool.query(`
+            ALTER TABLE conversations ADD COLUMN IF NOT EXISTS highlight_color VARCHAR(20);
+            ALTER TABLE conversations ADD COLUMN IF NOT EXISTS highlight_label VARCHAR(255);
+        `);
+        ensuredHighlightPools.add(tenantSlug);
+    } catch (err) {
+        console.warn('⚠️ Could not ensure highlight columns on conversations:', err.message);
+    }
+}
 
 
 // Default pagination settings
@@ -101,6 +118,8 @@ class ConversationService {
             ? `WHERE ${conditions.join(' AND ')}`
             : '';
 
+        await ensureHighlightColumns();
+
         // Count total (for pagination metadata)
         const countQuery = `SELECT COUNT(*) FROM conversations c ${joinClause} ${whereClause}`;
         const countResult = await pool.query(countQuery, params);
@@ -124,6 +143,8 @@ class ConversationService {
                 c.lead_time,
                 c.last_message_from_me,
                 c.channel,
+                c.highlight_color,
+                c.highlight_label,
                 COALESCE(
                     (SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'color', t.color))
                      FROM tags t
@@ -173,7 +194,9 @@ class ConversationService {
             leadIntent: conv.lead_intent,
             leadTime: conv.lead_time,
             lastMessageFromMe: conv.last_message_from_me,
-            channel: conv.channel || 'whatsapp_evolution'
+            channel: conv.channel || 'whatsapp_evolution',
+            highlightColor: conv.highlight_color || null,
+            highlightLabel: conv.highlight_label || null
         }));
 
         return {

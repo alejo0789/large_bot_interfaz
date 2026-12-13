@@ -34,8 +34,9 @@ const ConversationItem = React.memo(({
     onToggleSelection,
     onEnterSelectionMode
 }) => {
-    const { contact, lastMessage, timestamp, rawTimestamp, unread, isPinned } = conversation;
+    const { contact, lastMessage, timestamp, rawTimestamp, unread, isPinned, highlightColor, highlightLabel } = conversation;
     const hasUnread = unread > 0;
+    const isHighlighted = Boolean(highlightColor && /^#[0-9a-fA-F]{6}$/.test(String(highlightColor)));
     const shortDate = getShortDate(rawTimestamp);
 
     // Helper para la URL de la sede
@@ -182,7 +183,13 @@ const ConversationItem = React.memo(({
         <div
             className={`conversation-item ${isSelected ? 'active' : ''} ${hasUnread ? 'unread' : ''} ${isMultiSelected ? 'multi-selected' : ''}`}
             onClick={onClick}
-            style={{ position: 'relative' }}
+            style={{
+                position: 'relative',
+                ...(isHighlighted ? {
+                    borderLeft: `4px solid ${highlightColor}`,
+                    backgroundColor: isSelected ? `${highlightColor}22` : `${highlightColor}12`
+                } : {})
+            }}
         >
             {/* Selection Checkbox — independent click zone */}
             {(isSelectionMode || isMultiSelected) && (
@@ -324,9 +331,35 @@ const ConversationItem = React.memo(({
                     <span className="conversation-name" style={{
                         fontWeight: hasUnread ? 700 : 600,
                         color: hasUnread ? 'var(--color-gray-900)' : undefined,
-                        maxWidth: '60%'
+                        maxWidth: '60%',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        minWidth: 0
                     }}>
-                        {displayName}
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {displayName}
+                        </span>
+                        {isHighlighted && highlightLabel && (
+                            <span
+                                title={`Campaña: ${highlightLabel}`}
+                                style={{
+                                    fontSize: '10px',
+                                    fontWeight: 700,
+                                    padding: '1px 6px',
+                                    borderRadius: '999px',
+                                    backgroundColor: `${highlightColor}22`,
+                                    color: highlightColor,
+                                    whiteSpace: 'nowrap',
+                                    maxWidth: '90px',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    flexShrink: 0
+                                }}
+                            >
+                                {highlightLabel}
+                            </span>
+                        )}
                     </span>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
