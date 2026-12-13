@@ -30,6 +30,7 @@ import MainLayout from './components/MainLayout';
 import AIArea from './components/AI/AIArea';
 import Dashboard from './components/Dashboard/Dashboard';
 import PaymentsDashboard from './components/Dashboard/PaymentsDashboard';
+import LiztoReports from './components/Lizto/LiztoReports';
 import BulkActionsBar from './components/Sidebar/BulkActionsBar';
 import AdminPanel from './components/Admin/AdminPanel';
 import Celebration from './components/UI/Celebration';
@@ -149,6 +150,15 @@ const AuthenticatedApp = () => {
     const [bulkMessageInitialPhones, setBulkMessageInitialPhones] = useState([]);
     const [bulkMessageInitialMode, setBulkMessageInitialMode] = useState(null);
     const [bulkMessageInitialLeadTime, setBulkMessageInitialLeadTime] = useState(null);
+    const [waBulkInitialPhones, setWaBulkInitialPhones] = useState(null);
+    const [hasVisitedLizto, setHasVisitedLizto] = useState(false);
+    const [liztoReturnContext, setLiztoReturnContext] = useState(null); // 'chat' | 'wa-bulk' | null
+
+    useEffect(() => {
+        if (activeTab === 'lizto_reports') {
+            setHasVisitedLizto(true);
+        }
+    }, [activeTab]);
 
     // Fetch daily agendas count
     useEffect(() => {
@@ -1428,6 +1438,45 @@ const AuthenticatedApp = () => {
                 >
                     {selectedConversation ? (
                         <>
+                            {liztoReturnContext === 'chat' && (
+                                <div style={{
+                                    padding: '8px 16px',
+                                    background: '#eef2ff',
+                                    borderBottom: '1px solid #c7d2fe',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: 10,
+                                    flexShrink: 0
+                                }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setLiztoReturnContext(null);
+                                            setActiveTab('lizto_reports');
+                                        }}
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 6,
+                                            padding: '6px 12px',
+                                            borderRadius: 8,
+                                            border: '1px solid #c7d2fe',
+                                            background: '#ffffff',
+                                            color: '#4338ca',
+                                            fontSize: 13,
+                                            fontWeight: 700,
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        <ArrowLeft size={14} />
+                                        Volver a Reportes Lizto
+                                    </button>
+                                    <span style={{ fontSize: 12, color: '#4f46e5', fontWeight: 500 }}>
+                                        Tus filtros y resultados siguen guardados
+                                    </span>
+                                </div>
+                            )}
                             <ChatHeader
                                 conversation={selectedConversation}
                                 aiEnabled={aiStatesByPhone[selectedConversation.contact.phone] ?? globalDefaultAi}
@@ -1691,11 +1740,64 @@ const AuthenticatedApp = () => {
 
             {activeTab === 'dashboard' && <Dashboard isMobile={isMobile} />}
             {activeTab === 'payments_dashboard' && <PaymentsDashboard isMobile={isMobile} />}
+            {hasVisitedLizto && (
+                <div style={{
+                    display: activeTab === 'lizto_reports' ? 'flex' : 'none',
+                    flex: 1,
+                    minWidth: 0,
+                    minHeight: 0,
+                    width: '100%',
+                    height: '100%'
+                }}>
+                    <LiztoReports
+                        isMobile={isMobile}
+                        onOpenConversation={(phone, name) => {
+                            const conv = conversations.find(c => sameConversationIdentifier(c?.contact?.phone, phone));
+                            const conversationToOpen = conv || {
+                                id: phone,
+                                contact: {
+                                    phone,
+                                    name: name || phone
+                                },
+                                lastMessage: '',
+                                rawTimestamp: null,
+                                unread: 0,
+                                aiEnabled: globalDefaultAi,
+                                state: 'ai_active'
+                            };
+                            setSearchQuery('');
+                            setLiztoReturnContext('chat');
+                            handleSelectConversation(conversationToOpen, { preserveTrackingContext: false });
+                            setActiveTab('chat');
+                        }}
+                        onSendTemplate={(phones) => {
+                            if (isOfficialTenant) {
+                                setWaBulkInitialPhones(phones);
+                                setLiztoReturnContext('wa-bulk');
+                                setActiveTab('wa-bulk');
+                            } else {
+                                setBulkMessageInitialPhones(phones);
+                                setBulkMessageInitialMode('manual');
+                                setShowBulkMessage(true);
+                            }
+                        }}
+                    />
+                </div>
+            )}
             {activeTab === 'ai' && <AIArea isMobile={isMobile} user={user} isGlobalOnly={false} />}
             {activeTab === 'ai_global' && <AIArea isMobile={isMobile} user={user} isGlobalOnly={true} />}
             {activeTab === 'admin' && <AdminPanel isMobile={isMobile} onNavigateTab={(tab) => setActiveTab(tab)} />}
             {activeTab === 'wa-templates' && <WaTemplates onBulkSend={(tpl) => setActiveTab('wa-bulk')} />}
-            {activeTab === 'wa-bulk' && <WaBulkOfficial conversations={conversations} tags={tags} />}
+            {activeTab === 'wa-bulk' && <WaBulkOfficial
+                conversations={conversations}
+                tags={tags}
+                initialImportedPhones={waBulkInitialPhones}
+                onInitialPhonesConsumed={() => setWaBulkInitialPhones(null)}
+                onBackToLizto={liztoReturnContext === 'wa-bulk' ? () => {
+                    setLiztoReturnContext(null);
+                    setActiveTab('lizto_reports');
+                } : undefined}
+            />}
             {activeTab === 'bulk-tracking' && <BulkTracking
                 initialCampaign={trackingReturnCampaign}
                 onInitialCampaignOpened={() => setTrackingReturnCampaign(null)}

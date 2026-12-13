@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Send, Search, Tag, Users, Image, Upload, CheckCircle, AlertCircle, X, RotateCw, ChevronDown, ChevronUp, User, Plus, Calendar } from 'lucide-react';
+import { Send, Search, Tag, Users, Image, Upload, CheckCircle, AlertCircle, X, RotateCw, ChevronDown, ChevronUp, User, Plus, Calendar, ArrowLeft } from 'lucide-react';
 import apiFetch from '../../utils/api';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -361,7 +361,7 @@ const ContactPanel = ({
 };
 
 // ─── Main WaBulkOfficial Component ────────────────────────────────────────────
-const WaBulkOfficial = ({ conversations, tags }) => {
+const WaBulkOfficial = ({ conversations, tags, initialImportedPhones = null, onInitialPhonesConsumed, onBackToLizto }) => {
     const [templates, setTemplates] = useState([]);
     const [loadingTemplates, setLoadingTemplates] = useState(false);
     const [selectedTemplate, setSelectedTemplate] = useState(null);
@@ -392,6 +392,24 @@ const WaBulkOfficial = ({ conversations, tags }) => {
     const [selectedPhones, setSelectedPhones] = useState([]);
     const [importedPhones, setImportedPhones] = useState([]);
     const [importInput, setImportInput] = useState('');
+
+    useEffect(() => {
+        if (Array.isArray(initialImportedPhones) && initialImportedPhones.length > 0) {
+            const cleaned = [...new Set(
+                initialImportedPhones
+                    .map(p => String(p || '').replace(/\D+/g, ''))
+                    .filter(Boolean)
+            )];
+            if (cleaned.length > 0) {
+                setSelectionMode('import');
+                setImportedPhones(cleaned);
+                setImportInput(cleaned.join('\n'));
+            }
+            if (typeof onInitialPhonesConsumed === 'function') {
+                onInitialPhonesConsumed();
+            }
+        }
+    }, [initialImportedPhones, onInitialPhonesConsumed]);
     const [searchContact, setSearchContact] = useState('');
     const [sending, setSending] = useState(false);
     const [result, setResult] = useState(null);
@@ -514,11 +532,36 @@ const WaBulkOfficial = ({ conversations, tags }) => {
         <div className="wa-bulk-page" style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', background: '#f8fafc', overflow: 'hidden' }}>
             {/* Top bar */}
             <div style={{ padding: '18px 24px', background: 'white', borderBottom: '1px solid #e5e7eb', flexShrink: 0, display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                    <h1 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: '#111827' }}>
-                        <span style={{ color: '#25d366' }}>Envío Masivo</span> Oficial
-                    </h1>
-                    <p style={{ margin: '2px 0 0', fontSize: 13, color: '#6b7280' }}>Envía plantillas aprobadas de WhatsApp a tus contactos o etiquetas</p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+                    {onBackToLizto && (
+                        <button
+                            type="button"
+                            onClick={onBackToLizto}
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '8px 14px',
+                                borderRadius: 10,
+                                border: '1px solid #c7d2fe',
+                                background: '#eef2ff',
+                                color: '#4338ca',
+                                fontSize: 13,
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap'
+                            }}
+                        >
+                            <ArrowLeft size={15} />
+                            Volver a Reportes Lizto
+                        </button>
+                    )}
+                    <div>
+                        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: '#111827' }}>
+                            <span style={{ color: '#25d366' }}>Envío Masivo</span> Oficial
+                        </h1>
+                        <p style={{ margin: '2px 0 0', fontSize: 13, color: '#6b7280' }}>Envía plantillas aprobadas de WhatsApp a tus contactos o etiquetas</p>
+                    </div>
                 </div>
                 <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '8px 16px', borderRadius: '12px', display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
                     <div style={{ fontSize: 11, color: '#15803d', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}>Enviados este mes</div>

@@ -1,0 +1,627 @@
+.lizto-module {
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    overflow-y: auto;
+    background: #f5f7fb;
+    color: #0f172a;
+    padding: 24px 20px 48px;
+    box-sizing: border-box;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+}
+
+.lizto-module.is-mobile {
+    padding: 16px 12px 48px;
+}
+
+.lizto-container {
+    max-width: 1280px;
+    margin: 0 auto;
+}
+
+.lizto-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.lizto-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.lizto-brand-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25);
+}
+
+.lizto-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: #0f172a;
+}
+
+.lizto-subtitle {
+    margin: 2px 0 0;
+    font-size: 13px;
+    color: #64748b;
+}
+
+.lizto-header-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.lizto-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: #eef2ff;
+    color: #4f46e5;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.lizto-badge-muted {
+    background: #f1f5f9;
+    color: #475569;
+}
+
+.lizto-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    padding: 18px;
+    margin-bottom: 18px;
+}
+
+.lizto-auth-wrapper {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: calc(100% - 80px);
+    padding: 24px 0;
+}
+
+.lizto-auth-card {
+    width: 100%;
+    max-width: 440px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 16px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+    padding: 28px;
+}
+
+.lizto-auth-note {
+    margin-top: 14px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    color: #475569;
+    font-size: 12.5px;
+    line-height: 1.45;
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+}
+
+.lizto-filters-grid {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr 1fr auto;
+    gap: 12px;
+    align-items: end;
+}
+
+.lizto-filters-grid.with-location {
+    grid-template-columns: 1fr 1.35fr 0.9fr 0.9fr auto;
+}
+
+@media (max-width: 960px) {
+    .lizto-filters-grid,
+    .lizto-filters-grid.with-location {
+        grid-template-columns: 1fr 1fr;
+    }
+}
+
+@media (max-width: 560px) {
+    .lizto-filters-grid,
+    .lizto-filters-grid.with-location {
+        grid-template-columns: 1fr;
+    }
+}
+
+.lizto-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.lizto-field label {
+    font-size: 12px;
+    font-weight: 600;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.lizto-input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.lizto-input-toggle {
+    position: absolute;
+    right: 8px;
+    border: none;
+    background: transparent;
+    color: #64748b;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    padding: 4px;
+}
+
+.lizto-field input,
+.lizto-field select,
+.lizto-select,
+.lizto-search {
+    width: 100%;
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #0f172a;
+    font-size: 14px;
+    outline: none;
+    box-sizing: border-box;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.lizto-field input:focus,
+.lizto-field select:focus,
+.lizto-select:focus,
+.lizto-search:focus {
+    border-color: #4f46e5;
+    box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
+}
+
+.lizto-btn {
+    height: 40px;
+    padding: 0 16px;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    transition: background 0.15s, opacity 0.15s, border-color 0.15s;
+    white-space: nowrap;
+}
+
+.lizto-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.lizto-btn-primary {
+    background: #4f46e5;
+    color: #ffffff;
+}
+
+.lizto-btn-primary:hover:not(:disabled) {
+    background: #4338ca;
+}
+
+.lizto-btn-outline {
+    background: #ffffff;
+    color: #0f172a;
+    border: 1px solid #e2e8f0;
+}
+
+.lizto-btn-outline:hover:not(:disabled) {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+
+.lizto-btn-danger-outline {
+    background: #ffffff;
+    color: #dc2626;
+    border: 1px solid #fecaca;
+}
+
+.lizto-btn-danger-outline:hover:not(:disabled) {
+    background: #fef2f2;
+}
+
+.lizto-btn-sm {
+    height: 34px;
+    padding: 0 12px;
+    font-size: 13px;
+}
+
+.lizto-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 12px;
+    align-items: center;
+}
+
+.lizto-presets span {
+    font-size: 12px;
+    color: #64748b;
+    margin-right: 4px;
+}
+
+.lizto-chip {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    color: #0f172a;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.lizto-chip:hover {
+    border-color: #4f46e5;
+    color: #4f46e5;
+    background: #eef2ff;
+}
+
+.lizto-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+@media (max-width: 768px) {
+    .lizto-stats-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+.lizto-stat {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 14px 16px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.lizto-stat-label {
+    font-size: 12px;
+    color: #64748b;
+    font-weight: 600;
+}
+
+.lizto-stat-value {
+    font-size: 24px;
+    font-weight: 700;
+    margin-top: 4px;
+    letter-spacing: -0.02em;
+    color: #0f172a;
+}
+
+.lizto-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+
+.lizto-segmented {
+    display: inline-flex;
+    padding: 3px;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    border-radius: 9px;
+}
+
+.lizto-segmented button {
+    border: none;
+    background: transparent;
+    padding: 6px 14px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #64748b;
+    cursor: pointer;
+}
+
+.lizto-segmented button.active {
+    background: #ffffff;
+    color: #0f172a;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.lizto-toolbar-right {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    flex: 1;
+    justify-content: flex-end;
+}
+
+.lizto-search {
+    max-width: 260px;
+}
+
+.lizto-select {
+    width: auto;
+    min-width: 170px;
+}
+
+.lizto-table-wrap {
+    overflow-x: auto;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+}
+
+.lizto-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+}
+
+.lizto-table thead th {
+    background: #f8fafc;
+    color: #64748b;
+    font-weight: 600;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding: 10px 12px;
+    text-align: left;
+    border-bottom: 1px solid #e2e8f0;
+    white-space: nowrap;
+}
+
+.lizto-table tbody td {
+    padding: 11px 12px;
+    border-bottom: 1px solid #e2e8f0;
+    vertical-align: top;
+}
+
+.lizto-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.lizto-table tbody tr.lizto-data-row {
+    cursor: pointer;
+}
+
+.lizto-table tbody tr.lizto-data-row:hover {
+    background: #fafbff;
+}
+
+.lizto-sub {
+    display: block;
+    font-size: 12px;
+    color: #64748b;
+    margin-top: 2px;
+}
+
+.lizto-tag {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: #f1f5f9;
+    color: #334155;
+    font-size: 12px;
+    margin: 2px 4px 2px 0;
+}
+
+.lizto-wa-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: #16a34a;
+    background: #f0fdf4;
+    text-decoration: none;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    margin-top: 3px;
+}
+
+.lizto-wa-link:hover {
+    text-decoration: underline;
+}
+
+.lizto-expand-row td {
+    background: #f8fafc;
+    padding: 12px 16px;
+}
+
+.lizto-mini-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.lizto-mini-table th,
+.lizto-mini-table td {
+    padding: 7px 10px;
+    border-bottom: 1px solid #e2e8f0;
+    text-align: left;
+}
+
+.lizto-mini-table tr:last-child td {
+    border-bottom: none;
+}
+
+.lizto-alert {
+    padding: 12px 14px;
+    border-radius: 8px;
+    font-size: 13.5px;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.lizto-alert-error {
+    background: #fef2f2;
+    color: #dc2626;
+    border: 1px solid #fecaca;
+}
+
+.lizto-alert-info {
+    background: #eef2ff;
+    color: #4f46e5;
+    border: 1px solid #c7d2fe;
+}
+
+.lizto-empty {
+    text-align: center;
+    padding: 42px 16px;
+    color: #64748b;
+    font-size: 14px;
+}
+
+.lizto-num {
+    text-align: right !important;
+    white-space: nowrap;
+}
+
+.lizto-nowrap {
+    white-space: nowrap;
+}
+
+.lizto-spin {
+    animation: lizto-spin 1s linear infinite;
+}
+
+@keyframes lizto-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+.lizto-selection-bar {
+    position: sticky;
+    bottom: 12px;
+    z-index: 25;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 14px;
+    padding: 12px 18px;
+    border-radius: 12px;
+    background: #0f172a;
+    color: #ffffff;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.28);
+}
+
+.lizto-selection-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.lizto-selection-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.lizto-btn-success {
+    background: #16a34a;
+    color: #ffffff;
+}
+
+.lizto-btn-success:hover:not(:disabled) {
+    background: #15803d;
+}
+
+.lizto-btn-dark-outline {
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+}
+
+.lizto-btn-dark-outline:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.18);
+}
+
+.lizto-checkbox {
+    width: 16px;
+    height: 16px;
+    cursor: pointer;
+    accent-color: #4f46e5;
+}
+
+.lizto-row-selected {
+    background: #eef2ff !important;
+}
+
+.lizto-chat-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid #c7d2fe;
+    background: #eef2ff;
+    color: #4338ca;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    margin-top: 4px;
+    transition: background 0.15s, border-color 0.15s;
+}
+
+.lizto-chat-btn:hover {
+    background: #e0e7ff;
+    border-color: #a5b4fc;
+}
+
+.lizto-contact-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin-top: 3px;
+}

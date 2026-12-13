@@ -60,8 +60,8 @@ export const apiFetch = async (endpoint, options = {}) => {
         headers
     });
 
-    // Handle session expiration
-    if (response.status === 401 && !endpoint.includes('/api/auth/login')) {
+    // Handle session expiration (never treat Lizto credential errors as CRM session expiration)
+    if (response.status === 401 && !endpoint.includes('/api/auth/login') && !endpoint.includes('/api/lizto/')) {
         console.warn('🔴 Sesión expirada o no autorizada. Redirigiendo al login...');
         
         // Clear auth data

@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageSquare, Brain, Settings, X, LogOut, Send, LayoutDashboard, Menu, ShieldCheck, FileText, Megaphone, CircleDollarSign, BarChart3, LayoutGrid, ArrowLeft, Globe } from 'lucide-react';
+import { MessageSquare, Brain, Settings, X, LogOut, Send, LayoutDashboard, Menu, ShieldCheck, FileText, FileSpreadsheet, Megaphone, CircleDollarSign, BarChart3, LayoutGrid, ArrowLeft, Globe } from 'lucide-react';
 
 const NavRail = ({ activeTab, onTabChange, isMobile, isOpen, onClose, onOpen, onLogout, onBulkMessage, isCollapsed, onToggleCollapse, user, isOfficialTenant }) => {
     const isAdmin = user?.role === 'SUPER_ADMIN' || user?.role === 'SEDE_ADMIN';
@@ -152,6 +152,13 @@ const NavRail = ({ activeTab, onTabChange, isMobile, isOpen, onClose, onOpen, on
                             fullWidth
                         />
                         <NavButton
+                            icon={<FileSpreadsheet />}
+                            label="Reportes Lizto"
+                            active={activeTab === 'lizto_reports'}
+                            onClick={() => { onTabChange('lizto_reports'); onClose(); }}
+                            fullWidth
+                        />
+                        <NavButton
                             icon={<Send />}
                             label="Envío Masivo"
                             active={false}
@@ -297,6 +304,12 @@ const NavRail = ({ activeTab, onTabChange, isMobile, isOpen, onClose, onOpen, on
                     label="Panel"
                     active={activeTab === 'dashboard'}
                     onClick={() => onTabChange('dashboard')}
+                />
+                <NavButton
+                    icon={<FileSpreadsheet />}
+                    label="Lizto"
+                    active={activeTab === 'lizto_reports'}
+                    onClick={() => onTabChange('lizto_reports')}
                 />
                 <NavButton
                     icon={<Send />}
