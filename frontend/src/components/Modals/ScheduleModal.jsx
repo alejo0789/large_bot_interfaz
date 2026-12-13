@@ -359,6 +359,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
     const [infoMsg, setInfoMsg] = useState('');
     const [stepResults, setStepResults] = useState(null);
     const [bookingSuccess, setBookingSuccess] = useState(false);
+    const wasOpenRef = React.useRef(false);
 
     const searchCustomerInLizto = useCallback(async (query, locId) => {
         const q = String(query || '').trim();
@@ -439,9 +440,14 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         }
     }, []);
 
-    // Populate parsed fields & load Lizto status when modal opens
+    // Populate parsed fields & load Lizto status only when modal transitions closed -> open
     useEffect(() => {
-        if (!isOpen || !initialData) return;
+        if (!isOpen) {
+            wasOpenRef.current = false;
+            return;
+        }
+        if (wasOpenRef.current || !initialData) return;
+        wasOpenRef.current = true;
 
         let extractedName = initialData.contactName || '';
         let cedula = '';
@@ -478,10 +484,10 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                     correo = lines.find((l) => l.includes('@')) || '';
                     const digitLines = lines.filter((l) => l.replace(/\D/g, '').length >= 7);
                     if (digitLines.length >= 2) {
-                        cedula = digitLines[0].replace(/[^\w\s-]/g, '').trim();
-                        telefono = digitLines[1].replace(/[^\w\s-]/g, '').trim();
+                        cedula = digitLines[0].replace(/\D/g, '').trim();
+                        telefono = digitLines[1].replace(/\D/g, '').trim();
                     } else if (digitLines.length === 1) {
-                        telefono = digitLines[0].replace(/[^\w\s-]/g, '').trim();
+                        telefono = digitLines[0].replace(/\D/g, '').trim();
                     }
                     const monthsFilter = Object.keys(monthMap);
                     const dateLine = lines.find((l) => monthsFilter.some((m) => l.toLowerCase().includes(m)) || l.includes('/'));
@@ -559,6 +565,8 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
     };
 
     const selectedService = services.find((s) => String(s.id) === String(formData.service_id));
+    const selectedPayMethod = paymentMethods.find((pm) => String(pm.id) === String(formData.pay_method_id));
+    const requiresPaymentCode = formData.abono === 'si' && selectedPayMethod && /bancolombia|nequi/i.test(selectedPayMethod.name || '');
 
     const consultarDisponibilidad = async () => {
         if (!formData.fecha || !formData.hora) {
@@ -620,6 +628,10 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         }
         if (!formData.especialista_id) {
             setErrorMsg('Consulta disponibilidad y selecciona un especialista.');
+            return;
+        }
+        if (requiresPaymentCode && !formData.referencia.trim()) {
+            setErrorMsg(`Para abonos con ${selectedPayMethod.name} debes ingresar el código de aprobación / referencia de pago.`);
             return;
         }
 
@@ -690,6 +702,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                             pay_method_id: Number(formData.pay_method_id),
                             voucher_category_id: formData.voucher_category_id ? Number(formData.voucher_category_id) : null,
                             note: formData.referencia || `Abono cita ${formData.fecha} ${formData.hora}`,
+                            payment_verification_code: requiresPaymentCode ? formData.referencia.trim() : '',
                             location_id: Number(locationId)
                         })
                     });
@@ -729,10 +742,8 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                 onSubmit(scheduleDetails, formData);
             }
 
-            // Show clear success view so user can review IDs and close the modal
-            if (!progress.depositError) {
-                setBookingSuccess(true);
-            }
+            // Always show clear success screen when the appointment was created
+            setBookingSuccess(true);
         } catch (error) {
             setErrorMsg(error.message);
             setStepResults(progress);
@@ -847,6 +858,19 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                             {stepResults?.customer && <div>✅ {stepResults.customer}</div>}
                             {stepResults?.reservation && <div>✅ {stepResults.reservation}</div>}
                             {stepResults?.deposit && <div>✅ {stepResults.deposit}</div>}
+                            {stepResults?.depositError && (
+                                <div style={{
+                                    marginTop: 6,
+                                    padding: '8px 10px',
+                                    borderRadius: 6,
+                                    background: '#fffbeb',
+                                    border: '1px solid #fde68a',
+                                    color: '#92400e',
+                                    fontSize: 12.5
+                                }}>
+                                    ⚠️ El abono no se pudo registrar automáticamente: {stepResults.depositError}
+                                </div>
+                            )}
                         </div>
                         <p style={{ fontSize: 13, color: '#64748b', margin: '0 0 18px' }}>
                             El mensaje de confirmación ya quedó listo en el cuadro de texto del chat.
@@ -1078,8 +1102,22 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                     </div>
 
                     <div>
-                        <label style={labelStyle}>Nota / Referencia de pago</label>
-                        <input name="referencia" value={formData.referencia} onChange={handleChange} placeholder="Ej: Abono Nequi ref 1234" style={inputStyle} />
+                        <label style={labelStyle}>
+                            {requiresPaymentCode
+                                ? `Código de aprobación / Referencia (${selectedPayMethod.name}) *`
+                                : 'Nota / Referencia de pago'}
+                        </label>
+                        <input
+                            name="referencia"
+                            value={formData.referencia}
+                            onChange={handleChange}
+                            required={requiresPaymentCode}
+                            placeholder={requiresPaymentCode ? 'Ingresa el código de aprobación del pago en Lizto' : 'Ej: Abono ref 1234'}
+                            style={{
+                                ...inputStyle,
+                                ...(requiresPaymentCode && !formData.referencia.trim() ? { borderColor: '#f59e0b', backgroundColor: '#fffbeb' } : {})
+                            }}
+                        />
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
