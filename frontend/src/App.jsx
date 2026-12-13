@@ -1770,9 +1770,9 @@ const AuthenticatedApp = () => {
                             handleSelectConversation(conversationToOpen, { preserveTrackingContext: false });
                             setActiveTab('chat');
                         }}
-                        onSendTemplate={(phones) => {
+                        onSendTemplate={(phones, contacts) => {
                             if (isOfficialTenant) {
-                                setWaBulkInitialPhones(phones);
+                                setWaBulkInitialPhones(Array.isArray(contacts) && contacts.length ? contacts : phones);
                                 setLiztoReturnContext('wa-bulk');
                                 setActiveTab('wa-bulk');
                             } else {

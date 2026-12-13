@@ -391,18 +391,31 @@ const WaBulkOfficial = ({ conversations, tags, initialImportedPhones = null, onI
     const [selectedTagId, setSelectedTagId] = useState(null);
     const [selectedPhones, setSelectedPhones] = useState([]);
     const [importedPhones, setImportedPhones] = useState([]);
+    const [importedContactNames, setImportedContactNames] = useState({});
     const [importInput, setImportInput] = useState('');
 
     useEffect(() => {
         if (Array.isArray(initialImportedPhones) && initialImportedPhones.length > 0) {
-            const cleaned = [...new Set(
-                initialImportedPhones
-                    .map(p => String(p || '').replace(/\D+/g, ''))
-                    .filter(Boolean)
-            )];
+            const nameMap = {};
+            const cleaned = [];
+            const seen = new Set();
+            initialImportedPhones.forEach(item => {
+                const rawPhone = typeof item === 'string' ? item : item?.phone;
+                const rawName = typeof item === 'object' && item !== null ? (item.name || '') : '';
+                const digits = String(rawPhone || '').replace(/\D+/g, '');
+                if (!digits) return;
+                if (!seen.has(digits)) {
+                    seen.add(digits);
+                    cleaned.push(digits);
+                }
+                if (rawName) {
+                    nameMap[digits] = String(rawName).trim();
+                }
+            });
             if (cleaned.length > 0) {
                 setSelectionMode('import');
                 setImportedPhones(cleaned);
+                setImportedContactNames(nameMap);
                 setImportInput(cleaned.join('\n'));
             }
             if (typeof onInitialPhonesConsumed === 'function') {
@@ -515,7 +528,7 @@ const WaBulkOfficial = ({ conversations, tags, initialImportedPhones = null, onI
                     recipients: selectionMode === 'manual' 
                         ? selectedPhones.map(p => ({ phone: p })) 
                         : selectionMode === 'import'
-                        ? importedPhones.map(p => ({ phone: p }))
+                        ? importedPhones.map(p => ({ phone: p, name: importedContactNames[p] || '' }))
                         : []
                 })
             });
@@ -730,11 +743,31 @@ const WaBulkOfficial = ({ conversations, tags, initialImportedPhones = null, onI
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                                         {vars.map(v => (
                                             <div key={v}>
-                                                <label style={{ fontSize: 12, fontWeight: 700, color: '#7c3aed', display: 'block', marginBottom: 4, fontFamily: 'monospace' }}>{`{{${v}}}`}</label>
+                                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
+                                                    <label style={{ fontSize: 12, fontWeight: 700, color: '#7c3aed', fontFamily: 'monospace' }}>{`{{${v}}}`}</label>
+                                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setVariables(prev => ({ ...prev, [v]: '{{primer_nombre}}' }))}
+                                                            style={{ padding: '2px 8px', fontSize: 11, fontWeight: 700, borderRadius: 999, border: '1px solid #c4b5fd', background: '#f5f3ff', color: '#6d28d9', cursor: 'pointer' }}
+                                                            title="Reemplazar con el primer nombre de cada cliente"
+                                                        >
+                                                            + Primer nombre
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setVariables(prev => ({ ...prev, [v]: '{{nombre_completo}}' }))}
+                                                            style={{ padding: '2px 8px', fontSize: 11, fontWeight: 600, borderRadius: 999, border: '1px solid #e5e7eb', background: '#f9fafb', color: '#374151', cursor: 'pointer' }}
+                                                            title="Reemplazar con el nombre completo de cada cliente"
+                                                        >
+                                                            + Nombre completo
+                                                        </button>
+                                                    </div>
+                                                </div>
                                                 <input
                                                     value={variables[v] || ''}
                                                     onChange={e => setVariables(prev => ({ ...prev, [v]: e.target.value }))}
-                                                    placeholder={`Valor para {{${v}}}`}
+                                                    placeholder={`Valor para {{${v}}} o usa {{primer_nombre}}`}
                                                     style={{ width: '100%', padding: '9px 12px', border: '1px solid #e5e7eb', borderRadius: 8, fontSize: 14, outline: 'none', boxSizing: 'border-box' }}
                                                 />
                                             </div>
@@ -829,11 +862,22 @@ const WaBulkOfficial = ({ conversations, tags, initialImportedPhones = null, onI
                                                   whiteSpace: 'pre-wrap',
                                                   wordBreak: 'break-word'
                                              }}>
-                                                  {applyVars(bodyText, variables) || (
-                                                       <span style={{ color: '#9ca3af', fontStyle: 'italic' }}>
-                                                            Cuerpo del mensaje...
-                                                       </span>
-                                                  )}
+                                                  {(() => {
+                                                       const sampleFull = Object.values(importedContactNames).find(Boolean) || 'María López';
+                                                       const sampleFirst = sampleFull.trim().split(/\s+/)[0];
+                                                       const formattedFirst = sampleFirst.charAt(0).toUpperCase() + sampleFirst.slice(1).toLowerCase();
+                                                       const previewVars = {};
+                                                       Object.entries(variables).forEach(([k, val]) => {
+                                                           previewVars[k] = String(val || '')
+                                                               .replace(/\{\{primer_nombre\}\}/gi, formattedFirst)
+                                                               .replace(/\{\{nombre_completo\}\}/gi, sampleFull);
+                                                       });
+                                                       return applyVars(bodyText, previewVars) || (
+                                                            <span style={{ color: '#9ca3af', fontStyle: 'italic' }}>
+                                                                 Cuerpo del mensaje...
+                                                            </span>
+                                                       );
+                                                  })()}
                                              </div>
 
                                              {/* Footer */}

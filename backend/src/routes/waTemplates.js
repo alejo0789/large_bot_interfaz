@@ -269,11 +269,64 @@ router.post('/bulk-send', asyncHandler(async (req, res) => {
         `);
         contactList = rows;
     } else {
-        // Manual list
+        // Manual / import list
         contactList = Array.isArray(recipients)
-            ? recipients.map(r => typeof r === 'string' ? { phone: r, name: '' } : r)
+            ? recipients.map(r => typeof r === 'string' ? { phone: r, name: '' } : { phone: r.phone, name: r.name || '' })
             : [];
+
+        // Fill missing names from existing CRM conversations when available
+        const missingNamePhones = contactList
+            .filter(c => c.phone && !String(c.name || '').trim())
+            .map(c => normalizePhone(String(c.phone)));
+        if (missingNamePhones.length > 0) {
+            const db = tenantContext.getStore()?.db || req.db;
+            if (db) {
+                try {
+                    const { rows: nameRows } = await db.query(
+                        `SELECT phone, contact_name FROM conversations WHERE phone = ANY($1::text[]) AND contact_name IS NOT NULL AND contact_name <> ''`,
+                        [missingNamePhones]
+                    );
+                    const nameMap = new Map(nameRows.map(r => [r.phone, r.contact_name]));
+                    contactList = contactList.map(c => {
+                        if (String(c.name || '').trim()) return c;
+                        const found = nameMap.get(normalizePhone(String(c.phone)));
+                        return found ? { ...c, name: found } : c;
+                    });
+                } catch (lookupErr) {
+                    console.warn('[waTemplates] Could not backfill contact names:', lookupErr.message);
+                }
+            }
+        }
     }
+
+    const formatFirstName = (fullName, fallback = '') => {
+        const cleaned = String(fullName || '').trim();
+        if (!cleaned || /^\+?\d+$/.test(cleaned) || /^usuario\s+\d+$/i.test(cleaned)) {
+            return fallback;
+        }
+        const first = cleaned.split(/\s+/)[0];
+        return first.charAt(0).toUpperCase() + first.slice(1).toLowerCase();
+    };
+
+    const resolveTemplateVarValue = (key, rawValue, contactName) => {
+        const val = String(rawValue ?? '');
+        const full = String(contactName || '').trim();
+        const validFull = (full && !/^\+?\d+$/.test(full) && !/^usuario\s+\d+$/i.test(full)) ? full : '';
+        const first = formatFirstName(full, '');
+
+        if (/\{\{primer_nombre\}\}/i.test(val)) {
+            return val.replace(/\{\{primer_nombre\}\}/gi, first || 'Cliente');
+        }
+        if (/\{\{nombre_completo\}\}/i.test(val)) {
+            return val.replace(/\{\{nombre_completo\}\}/gi, validFull || 'Cliente');
+        }
+
+        const isNameVar = ['nombre', 'name', 'contacto'].includes(String(key || '').toLowerCase());
+        if (isNameVar && validFull) {
+            return validFull;
+        }
+        return val;
+    };
 
     if (contactList.length === 0) {
         throw new AppError('No hay destinatarios seleccionados', 400);
@@ -293,15 +346,11 @@ router.post('/bulk-send', asyncHandler(async (req, res) => {
             });
         }
 
-        // Body variables — replace {{nombre}} with contact name if present
-        const bodyParams = Object.entries(variables).map(([key, value]) => {
-            // Auto-replace {{nombre}} or {{name}} with contact name
-            const isNameVar = ['nombre', 'name', 'contacto'].includes(key.toLowerCase());
-            return {
-                type: 'text',
-                text: (isNameVar && contact.name) ? contact.name : value
-            };
-        });
+        // Body variables — support {{primer_nombre}}, {{nombre_completo}}, and legacy {{nombre}}
+        const bodyParams = Object.entries(variables).map(([key, value]) => ({
+            type: 'text',
+            text: resolveTemplateVarValue(key, value, contact.name)
+        }));
 
         if (bodyParams.length > 0) {
             comps.push({ type: 'body', parameters: bodyParams });
@@ -349,8 +398,7 @@ router.post('/bulk-send', asyncHandler(async (req, res) => {
                     const varEntries = Object.entries(variables);
                     let textRepresentation = templateText || `📋 [Plantilla: ${templateName}]`;
                     for (const [key, value] of varEntries) {
-                        const isNameVar = ['nombre', 'name', 'contacto'].includes(key.toLowerCase());
-                        const replacement = (isNameVar && contact.name) ? contact.name : value;
+                        const replacement = resolveTemplateVarValue(key, value, contact.name);
                         textRepresentation = textRepresentation.replace(new RegExp(`\\{\\{${key}\\}\\}`, 'g'), replacement || `{{${key}}}`);
                     }
 
@@ -463,14 +511,12 @@ router.post('/bulk-send', asyncHandler(async (req, res) => {
                     
                     if (templateText) {
                         varEntries.forEach(([k, v]) => {
-                            const isNameVar = ['nombre', 'name', 'contacto'].includes(k.toLowerCase());
-                            const val = (isNameVar && contact.name) ? contact.name : v;
+                            const val = resolveTemplateVarValue(k, v, contact.name);
                             textRepresentation = textRepresentation.replace(new RegExp(`\\{\\{${k}\\}\\}`, 'g'), val || `{{${k}}}`);
                         });
                     } else if (varEntries.length > 0) {
                         const varList = varEntries.map(([k, v]) => {
-                            const isNameVar = ['nombre', 'name', 'contacto'].includes(k.toLowerCase());
-                            const val = (isNameVar && contact.name) ? contact.name : v;
+                            const val = resolveTemplateVarValue(k, v, contact.name);
                             return `${k}: "${val}"`;
                         }).join(', ');
                         textRepresentation += `\nVariables: { ${varList} }`;

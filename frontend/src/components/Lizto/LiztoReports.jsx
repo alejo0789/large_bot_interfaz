@@ -472,10 +472,11 @@ const LiztoReports = ({ isMobile, onOpenConversation, onSendTemplate }) => {
     };
 
     const handleSendTemplateToSelected = () => {
-        const phones = Array.from(selectedContacts.keys());
+        const contacts = Array.from(selectedContacts.values());
+        const phones = contacts.map((c) => c.phone);
         if (phones.length === 0) return;
         if (typeof onSendTemplate === 'function') {
-            onSendTemplate(phones);
+            onSendTemplate(phones, contacts);
         }
     };
 
