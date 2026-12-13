@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { X, Calendar, Search, Loader2 } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { X, Calendar, Search, Loader2, CheckCircle2, AlertCircle, UserPlus, UserCheck } from 'lucide-react';
 import { motion } from 'framer-motion';
+import apiFetch from '../../utils/api';
 
 // Helper functions for parsing natural text into standard API formats
 const monthMap = { enero: '01', febrero: '02', marzo: '03', abril: '04', mayo: '05', junio: '06', julio: '07', agosto: '08', septiembre: '09', octubre: '10', noviembre: '11', diciembre: '12' };
@@ -8,11 +9,11 @@ const monthMap = { enero: '01', febrero: '02', marzo: '03', abril: '04', mayo: '
 const parseDateText = (text) => {
     if (!text) return '';
     const lowerText = text.toLowerCase();
-    
+
     const isoMatch = text.match(/(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])/);
     if (isoMatch) return isoMatch[0];
-    
-    const slashMatch = text.match(/(0?[1-9]|[12]\d|3[01])[\/-](0?[1-9]|1[0-2])[\/-](\d{4})/);
+
+    const slashMatch = text.match(/(0?[1-9]|[12]\d|3[01])[/-](0?[1-9]|1[0-2])[/-](\d{4})/);
     if (slashMatch) {
         const d = slashMatch[1].padStart(2, '0');
         const m = slashMatch[2].padStart(2, '0');
@@ -32,13 +33,13 @@ const parseDateText = (text) => {
 
 const parseTimeText = (text) => {
     if (!text) return '';
-    
+
     const strictMatch = text.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
     if (strictMatch) return strictMatch[0];
 
     const match = text.toLowerCase().match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm|hrs|horas)?/);
     if (match) {
-        let h = parseInt(match[1]);
+        let h = parseInt(match[1], 10);
         const m = match[2] || '00';
         const modifier = match[3];
         if (modifier === 'pm' && h < 12) h += 12;
@@ -48,156 +49,312 @@ const parseTimeText = (text) => {
     return '';
 };
 
+const splitName = (fullName) => {
+    const cleaned = String(fullName || '').trim().replace(/\s+/g, ' ');
+    if (!cleaned) return { first_name: '', last_name: '' };
+    const parts = cleaned.split(' ');
+    if (parts.length === 1) return { first_name: parts[0], last_name: '.' };
+    return { first_name: parts[0], last_name: parts.slice(1).join(' ') };
+};
+
+const inputStyle = {
+    width: '100%',
+    padding: '8px 10px',
+    border: '1px solid #d1d5db',
+    borderRadius: '6px',
+    fontSize: '13.5px',
+    boxSizing: 'border-box',
+    outline: 'none'
+};
+
+const labelStyle = {
+    display: 'block',
+    fontSize: '12px',
+    fontWeight: 600,
+    color: '#374151',
+    marginBottom: '4px'
+};
+
 const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
     const [formData, setFormData] = useState({
         nombre: '',
         cedula: '',
         telefono: '',
         correo: '',
-        servicios: 'alisado',
+        service_id: '',
         abono: 'si',
         valor: '20000',
+        pay_method_id: '',
+        voucher_category_id: '',
         fecha: '',
         hora: '',
         referencia: '',
-        especialista_id: ''
+        especialista_id: '',
+        ignore_schedule: false
     });
 
+    // Lizto connection & metadata
+    const [liztoReady, setLiztoReady] = useState(true);
+    const [loadingMeta, setLoadingMeta] = useState(false);
+    const [locations, setLocations] = useState([]);
+    const [locationId, setLocationId] = useState('');
+    const [services, setServices] = useState([]);
+    const [paymentMethods, setPaymentMethods] = useState([]);
+    const [voucherCategories, setVoucherCategories] = useState([]);
+    const [registerState, setRegisterState] = useState(null);
+
+    // Customer lookup
+    const [customerSearching, setCustomerSearching] = useState(false);
+    const [matchedCustomer, setMatchedCustomer] = useState(null);
+    const [customerCandidates, setCustomerCandidates] = useState([]);
+    const [customerLookupDone, setCustomerLookupDone] = useState(false);
+
+    // Availability
     const [especialistas, setEspecialistas] = useState([]);
     const [isLoadingEspecialistas, setIsLoadingEspecialistas] = useState(false);
+
+    // Status
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errorMsg, setErrorMsg] = useState('');
+    const [infoMsg, setInfoMsg] = useState('');
+    const [stepResults, setStepResults] = useState(null);
 
-    // Populate data when modal opens
-    useEffect(() => {
-        if (isOpen && initialData) {
-            let extractedName = initialData.contactName || '';
-            let cedula = '';
-            let telefono = '';
-            let correo = '';
-            let fechaText = '';
-            let horaText = '';
-
-            if (initialData.messageText) {
-                const messageText = initialData.messageText;
-                
-                const extractValue = (pattern) => {
-                    const match = messageText.match(pattern);
-                    return match ? match[1].trim() : '';
-                };
-
-                const parsedNombre = extractValue(/Nombre Completo:\s*(.+)/i);
-                const parsedCedula = extractValue(/C[eé]dula:\s*(.+)/i);
-                const parsedTelefono = extractValue(/Tel[eé]fono:\s*(.+)/i);
-                const parsedCorreo = extractValue(/Correo:\s*(.+)/i);
-                const parsedFecha = extractValue(/Fecha de tu cita:\s*(.+)/i) || extractValue(/Fecha:\s*(.+)/i);
-                const parsedHora = extractValue(/Hora de tu cita:\s*(.+)/i) || extractValue(/Hora:\s*(.+)/i);
-
-                if (parsedNombre || parsedCedula || parsedTelefono || parsedCorreo || parsedFecha || parsedHora) {
-                    if (parsedNombre) extractedName = parsedNombre;
-                    if (parsedCedula) cedula = parsedCedula;
-                    if (parsedTelefono) telefono = parsedTelefono;
-                    if (parsedCorreo) correo = parsedCorreo;
-                    if (parsedFecha) fechaText = parsedFecha;
-                    if (parsedHora) horaText = parsedHora;
+    const searchCustomerInLizto = useCallback(async (query, locId) => {
+        const q = String(query || '').trim();
+        if (!q || !locId) return;
+        setCustomerSearching(true);
+        setCustomerCandidates([]);
+        try {
+            const params = new URLSearchParams({ q, location_id: String(locId), limit: '5' });
+            const res = await apiFetch(`/api/lizto/customers/search?${params.toString()}`);
+            const json = await res.json();
+            if (!res.ok) return;
+            const items = json.items || [];
+            setCustomerLookupDone(true);
+            if (items.length === 1) {
+                setMatchedCustomer(items[0]);
+            } else if (items.length > 1) {
+                // Exact ID or phone match if possible
+                const cleanQ = q.replace(/\D/g, '');
+                const exact = cleanQ
+                    ? items.find((c) =>
+                        String(c.identification || '').replace(/\D/g, '') === cleanQ ||
+                        String(c.cellphone || '').replace(/\D/g, '').endsWith(cleanQ.slice(-10))
+                    )
+                    : null;
+                if (exact) {
+                    setMatchedCustomer(exact);
                 } else {
-                    const lines = messageText.split('\n').map(l => l.trim()).filter(Boolean);
-                    
-                    if (lines.length >= 3) {
-                        extractedName = lines[0]; // Assuming line 1 is Name
-                        
-                        correo = lines.find(l => l.includes('@')) || '';
-                        
-                        const digitLines = lines.filter(l => l.replace(/\D/g, '').length >= 7);
-                        if (digitLines.length >= 2) {
-                            cedula = digitLines[0].replace(/[^\w\s-]/g, '').trim();
-                            telefono = digitLines[1].replace(/[^\w\s-]/g, '').trim();
-                        } else if (digitLines.length === 1) {
-                            telefono = digitLines[0].replace(/[^\w\s-]/g, '').trim();
-                        }
+                    setCustomerCandidates(items);
+                    setMatchedCustomer(null);
+                }
+            } else {
+                setMatchedCustomer(null);
+            }
+        } catch (err) {
+            console.warn('Error buscando cliente en Lizto:', err);
+        } finally {
+            setCustomerSearching(false);
+        }
+    }, []);
 
-                        const monthsFilter = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
-                        const dateLine = lines.find(l => monthsFilter.some(m => l.toLowerCase().includes(m)) || l.includes('/'));
-                        if (dateLine) fechaText = dateLine;
-
-                        const timeLine = lines.find(l => l.toLowerCase().includes('am') || l.toLowerCase().includes('pm') || /^\d{1,2}:\d{2}/.test(l));
-                        if (timeLine && timeLine !== dateLine) {
-                            horaText = timeLine;
-                        } else {
-                            const fallbackTime = lines.find(l => /^\d{1,2}\s?(am|pm|hrs|horas)$/i.test(l));
-                            if (fallbackTime && fallbackTime !== dateLine) {
-                                horaText = fallbackTime;
-                            }
-                        }
-                    } else if (lines.length > 0) {
-                         extractedName = lines[0]?.slice(0, 50) || extractedName;
-                    }
+    const loadLocationData = useCallback(async (locId) => {
+        if (!locId) return;
+        setLoadingMeta(true);
+        try {
+            const [svcRes, billRes] = await Promise.all([
+                apiFetch(`/api/lizto/services?location_id=${encodeURIComponent(locId)}`),
+                apiFetch(`/api/lizto/billing/meta?location_id=${encodeURIComponent(locId)}`)
+            ]);
+            if (svcRes.ok) {
+                const svcJson = await svcRes.json();
+                const items = svcJson.items || [];
+                setServices(items);
+                const alisado = items.find((s) => String(s.name || '').toLowerCase().includes('alisado'));
+                const picked = alisado || items[0];
+                if (picked) {
+                    setFormData((prev) => (prev.service_id ? prev : { ...prev, service_id: String(picked.id) }));
                 }
             }
-
-            setFormData({
-                nombre: extractedName,
-                cedula,
-                telefono,
-                correo,
-                servicios: 'alisado',
-                abono: 'si',
-                valor: '20000',
-                fecha: parseDateText(fechaText), // Auto-parse to YYYY-MM-DD
-                hora: parseTimeText(horaText),   // Auto-parse to HH:MM
-                referencia: '',
-                especialista_id: ''
-            });
-
-            // Reset states
-            setEspecialistas([]);
-            setErrorMsg('');
+            if (billRes.ok) {
+                const billJson = await billRes.json();
+                const pms = billJson.payment_methods || [];
+                const vcs = billJson.voucher_categories || [];
+                setPaymentMethods(pms);
+                setVoucherCategories(vcs);
+                setRegisterState(billJson.register_state || null);
+                const defaultPm = pms.find((p) => /bancolombia|nequi|transfer|consign/i.test(p.name)) || pms[0];
+                setFormData((prev) => ({
+                    ...prev,
+                    pay_method_id: prev.pay_method_id || (defaultPm ? String(defaultPm.id) : ''),
+                    voucher_category_id: prev.voucher_category_id || (vcs[0] ? String(vcs[0].id) : '')
+                }));
+            }
+        } catch (err) {
+            console.warn('Error cargando metadata Lizto:', err);
+        } finally {
+            setLoadingMeta(false);
         }
-    }, [isOpen, initialData]);
+    }, []);
+
+    // Populate parsed fields & load Lizto status when modal opens
+    useEffect(() => {
+        if (!isOpen || !initialData) return;
+
+        let extractedName = initialData.contactName || '';
+        let cedula = '';
+        let telefono = '';
+        let correo = '';
+        let fechaText = '';
+        let horaText = '';
+
+        if (initialData.messageText) {
+            const messageText = initialData.messageText;
+            const extractValue = (pattern) => {
+                const match = messageText.match(pattern);
+                return match ? match[1].trim() : '';
+            };
+
+            const parsedNombre = extractValue(/Nombre Completo:\s*(.+)/i);
+            const parsedCedula = extractValue(/C[eé]dula:\s*(.+)/i);
+            const parsedTelefono = extractValue(/Tel[eé]fono:\s*(.+)/i);
+            const parsedCorreo = extractValue(/Correo:\s*(.+)/i);
+            const parsedFecha = extractValue(/Fecha de tu cita:\s*(.+)/i) || extractValue(/Fecha:\s*(.+)/i);
+            const parsedHora = extractValue(/Hora de tu cita:\s*(.+)/i) || extractValue(/Hora:\s*(.+)/i);
+
+            if (parsedNombre || parsedCedula || parsedTelefono || parsedCorreo || parsedFecha || parsedHora) {
+                if (parsedNombre) extractedName = parsedNombre;
+                if (parsedCedula) cedula = parsedCedula;
+                if (parsedTelefono) telefono = parsedTelefono;
+                if (parsedCorreo) correo = parsedCorreo;
+                if (parsedFecha) fechaText = parsedFecha;
+                if (parsedHora) horaText = parsedHora;
+            } else {
+                const lines = messageText.split('\n').map((l) => l.trim()).filter(Boolean);
+                if (lines.length >= 3) {
+                    extractedName = lines[0];
+                    correo = lines.find((l) => l.includes('@')) || '';
+                    const digitLines = lines.filter((l) => l.replace(/\D/g, '').length >= 7);
+                    if (digitLines.length >= 2) {
+                        cedula = digitLines[0].replace(/[^\w\s-]/g, '').trim();
+                        telefono = digitLines[1].replace(/[^\w\s-]/g, '').trim();
+                    } else if (digitLines.length === 1) {
+                        telefono = digitLines[0].replace(/[^\w\s-]/g, '').trim();
+                    }
+                    const monthsFilter = Object.keys(monthMap);
+                    const dateLine = lines.find((l) => monthsFilter.some((m) => l.toLowerCase().includes(m)) || l.includes('/'));
+                    if (dateLine) fechaText = dateLine;
+                    const timeLine = lines.find((l) => l.toLowerCase().includes('am') || l.toLowerCase().includes('pm') || /^\d{1,2}:\d{2}/.test(l));
+                    if (timeLine && timeLine !== dateLine) {
+                        horaText = timeLine;
+                    }
+                } else if (lines.length > 0) {
+                    extractedName = lines[0]?.slice(0, 50) || extractedName;
+                }
+            }
+        }
+
+        const nextForm = {
+            nombre: extractedName,
+            cedula,
+            telefono,
+            correo,
+            service_id: '',
+            abono: 'si',
+            valor: '20000',
+            pay_method_id: '',
+            voucher_category_id: '',
+            fecha: parseDateText(fechaText),
+            hora: parseTimeText(horaText),
+            referencia: '',
+            especialista_id: '',
+            ignore_schedule: false
+        };
+        setFormData(nextForm);
+        setEspecialistas([]);
+        setErrorMsg('');
+        setInfoMsg('');
+        setStepResults(null);
+        setMatchedCustomer(null);
+        setCustomerCandidates([]);
+        setCustomerLookupDone(false);
+
+        (async () => {
+            try {
+                const res = await apiFetch('/api/lizto/status');
+                const json = await res.json();
+                if (!res.ok || !json.configured) {
+                    setLiztoReady(false);
+                    setErrorMsg('Primero conecta tu cuenta de Lizto en el módulo Reportes Lizto.');
+                    return;
+                }
+                setLiztoReady(true);
+                const locs = json.locations || [];
+                setLocations(locs);
+                const defLoc = String(json.default_location_id || locs[0]?.id || '');
+                setLocationId(defLoc);
+                if (defLoc) {
+                    await loadLocationData(defLoc);
+                    const lookupQ = cedula || telefono || extractedName;
+                    if (lookupQ) {
+                        searchCustomerInLizto(lookupQ, defLoc);
+                    }
+                }
+            } catch (err) {
+                setLiztoReady(false);
+                setErrorMsg(err.message || 'No se pudo conectar con Lizto.');
+            }
+        })();
+    }, [isOpen, initialData, loadLocationData, searchCustomerInLizto]);
 
     const handleChange = (e) => {
-        const { name, value } = e.target;
-        setFormData(prev => ({
+        const { name, value, type, checked } = e.target;
+        setFormData((prev) => ({
             ...prev,
-            [name]: value
+            [name]: type === 'checkbox' ? checked : value
         }));
     };
 
+    const selectedService = services.find((s) => String(s.id) === String(formData.service_id));
+
     const consultarDisponibilidad = async () => {
         if (!formData.fecha || !formData.hora) {
-            setErrorMsg('Por favor seleccione fecha y hora para consultar.');
+            setErrorMsg('Selecciona fecha y hora para consultar disponibilidad.');
+            return;
+        }
+        if (!locationId) {
+            setErrorMsg('Selecciona una sede de Lizto.');
             return;
         }
 
         setErrorMsg('');
+        setInfoMsg('');
         setIsLoadingEspecialistas(true);
         setEspecialistas([]);
-        
+
         try {
-            const url = `https://agendaia-production.up.railway.app/api/especialistas/libres-en-horario?fecha=${formData.fecha}&hora=${formData.hora}`;
-            const res = await fetch(url, {
-                headers: {
-                    'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZG1pbiIsInVzZXJfaWQiOjEsImV4cCI6NDkyOTQ3MTIzNywidHlwZSI6ImFjY2VzcyJ9.inm-K9x1wI5YiVJ0JWVDPHZztwLlXrGmqSiyIBSAIsA',
-                    'Content-Type': 'application/json'
-                }
+            const duration = selectedService?.duration_minutes || 60;
+            const params = new URLSearchParams({
+                date: formData.fecha,
+                time: formData.hora,
+                duration_minutes: String(duration),
+                location_id: String(locationId)
             });
-            const data = await res.json();
-            
-            // La API devuelve un array directo, filtramos solo los disponibles
-            if (Array.isArray(data) && data.length > 0) {
-                const disponibles = data.filter(e => e.disponible);
-                if (disponibles.length > 0) {
-                    setEspecialistas(disponibles);
-                    setFormData(prev => ({ ...prev, especialista_id: disponibles[0].id.toString() }));
-                } else {
-                    setErrorMsg('No hay especialistas disponibles (sin bloqueo o cita) en ese horario.');
-                }
-            } else {
-                setErrorMsg('No hay especialistas en turno para ese horario.');
+            const res = await apiFetch(`/api/lizto/calendar/availability?${params.toString()}`);
+            const json = await res.json();
+            if (!res.ok) {
+                throw new Error(json.error || 'Error consultando disponibilidad en Lizto.');
             }
-        } catch (error) {
-            console.error('Error fetching especialistas:', error);
-            setErrorMsg('Error de conexión al consultar especialistas.');
+            const list = json.staff || [];
+            setEspecialistas(list);
+            const firstFree = list.find((s) => s.available) || list[0];
+            if (firstFree) {
+                setFormData((prev) => ({ ...prev, especialista_id: String(firstFree.id) }));
+            }
+            const freeCount = list.filter((s) => s.available).length;
+            setInfoMsg(`${freeCount} especialista${freeCount !== 1 ? 's' : ''} libre${freeCount !== 1 ? 's' : ''} en este horario.`);
+        } catch (err) {
+            setErrorMsg(err.message);
         } finally {
             setIsLoadingEspecialistas(false);
         }
@@ -205,77 +362,137 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        
+        if (!liztoReady) return;
+        if (!formData.nombre.trim()) {
+            setErrorMsg('El nombre del cliente es obligatorio.');
+            return;
+        }
+        if (!formData.service_id) {
+            setErrorMsg('Selecciona un servicio.');
+            return;
+        }
+        if (!formData.fecha || !formData.hora) {
+            setErrorMsg('Selecciona fecha y hora.');
+            return;
+        }
         if (!formData.especialista_id) {
-            setErrorMsg('Debe seleccionar un especialista disponible.');
+            setErrorMsg('Consulta disponibilidad y selecciona un especialista.');
             return;
         }
 
         setIsSubmitting(true);
         setErrorMsg('');
+        setInfoMsg('');
+        const progress = { customer: null, reservation: null, deposit: null, depositError: null };
 
         try {
-            const especialistaSeleccionado = especialistas.find(e => e.id.toString() === formData.especialista_id.toString());
-            const nombreEspecialista = especialistaSeleccionado ? especialistaSeleccionado.nombre_completo : 'Asignado';
-
-            const payload = {
-                nombre: formData.nombre,
-                telefono: formData.telefono,
-                email: formData.correo,
-                cedula: formData.cedula,
-                fecha: formData.fecha,
-                hora_inicio: formData.hora,
-                servicio: formData.servicios,
-                sede: "Cali", // Valor por defecto actual
-                especialista_id: parseInt(formData.especialista_id),
-                monto_abono: formData.abono === 'si' ? parseInt(formData.valor) : 0,
-                notas: formData.referencia
-            };
-
-            const res = await fetch('https://agendaia-production.up.railway.app/api/citas/agendar-externo', {
-                method: 'POST',
-                headers: { 
-                    'Content-Type': 'application/json',
-                    'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZG1pbiIsInVzZXJfaWQiOjEsImV4cCI6NDkyOTQ3MTIzNywidHlwZSI6ImFjY2VzcyJ9.inm-K9x1wI5YiVJ0JWVDPHZztwLlXrGmqSiyIBSAIsA'
-                },
-                body: JSON.stringify(payload)
-            });
-
-            if (!res.ok) {
-                const errData = await res.json().catch(() => ({}));
-                throw new Error(errData?.detail || errData?.error?.message || 'Error al guardar la cita en el sistema externo (Código ' + res.status + ').');
+            // 1. Resolve or create customer in Lizto
+            let customerId = matchedCustomer?.id || null;
+            if (!customerId) {
+                const { first_name, last_name } = splitName(formData.nombre);
+                const cRes = await apiFetch('/api/lizto/customers', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        first_name,
+                        last_name,
+                        identification: formData.cedula,
+                        cellphone: formData.telefono,
+                        email: formData.correo,
+                        location_id: Number(locationId)
+                    })
+                });
+                const cJson = await cRes.json();
+                if (!cRes.ok || !cJson.customer?.id) {
+                    throw new Error(cJson.error || 'No se pudo crear el cliente en Lizto.');
+                }
+                customerId = cJson.customer.id;
+                setMatchedCustomer(cJson.customer);
+                progress.customer = `Cliente creado (#${customerId})`;
+            } else {
+                progress.customer = `Cliente existente (#${customerId})`;
             }
 
-            // Generar el mensaje con el formato solicitado
+            // 2. Create reservation in Lizto
+            const rRes = await apiFetch('/api/lizto/reservations', {
+                method: 'POST',
+                body: JSON.stringify({
+                    customer_id: Number(customerId),
+                    staff_id: Number(formData.especialista_id),
+                    service_id: Number(formData.service_id),
+                    date: formData.fecha,
+                    time: formData.hora,
+                    duration_minutes: selectedService?.duration_minutes || 60,
+                    price_id: selectedService?.price_id || null,
+                    price_value: selectedService?.price || 0,
+                    note: formData.referencia,
+                    ignore_schedule: Boolean(formData.ignore_schedule),
+                    location_id: Number(locationId)
+                })
+            });
+            const rJson = await rRes.json();
+            if (!rRes.ok) {
+                throw new Error(rJson.error || 'No se pudo crear la cita en Lizto.');
+            }
+            const resId = rJson.reservation?.id;
+            progress.reservation = resId ? `Cita creada (#${resId})` : 'Cita creada';
+
+            // 3. Optional deposit / abono
+            if (formData.abono === 'si' && parseFloat(formData.valor) > 0 && formData.pay_method_id) {
+                try {
+                    const dRes = await apiFetch('/api/lizto/vouchers/deposit', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            customer_id: Number(customerId),
+                            amount: parseFloat(formData.valor),
+                            pay_method_id: Number(formData.pay_method_id),
+                            voucher_category_id: formData.voucher_category_id ? Number(formData.voucher_category_id) : null,
+                            note: formData.referencia || `Abono cita ${formData.fecha} ${formData.hora}`,
+                            location_id: Number(locationId)
+                        })
+                    });
+                    const dJson = await dRes.json();
+                    if (!dRes.ok) {
+                        progress.depositError = dJson.error || 'No se pudo registrar el abono automáticamente.';
+                    } else {
+                        const doc = dJson.transaction?.full_consecutive || dJson.transaction?.id;
+                        progress.deposit = doc ? `Abono registrado (${doc})` : 'Abono registrado';
+                    }
+                } catch (depErr) {
+                    progress.depositError = depErr.message;
+                }
+            }
+
+            setStepResults(progress);
+
+            // Build confirmation message for chat input
             const dateParts = formData.fecha.split('-');
-            const dateObj = new Date(parseInt(dateParts[0]), parseInt(dateParts[1]) - 1, parseInt(dateParts[2]));
+            const dateObj = new Date(parseInt(dateParts[0], 10), parseInt(dateParts[1], 10) - 1, parseInt(dateParts[2], 10));
             const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
             const meses = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-            
             const diaStr = dias[dateObj.getDay()];
             const mesStr = meses[dateObj.getMonth()];
-            
-            let hStr = formData.hora;
-            let ampm = 'AM';
-            if (hStr) {
-                let [hh, mm] = hStr.split(':');
-                let hInt = parseInt(hh);
-                if (hInt >= 12) { ampm = 'PM'; if (hInt > 12) hInt -= 12; }
-                if (hInt === 0) hInt = 12;
-                hStr = `${hInt.toString().padStart(2, '0')}:${mm} ${ampm}`;
-            }
 
-            const scheduleDetails = `Hola ${formData.nombre}, te escribimos de CLUB DE ALISADOS LARGE SAS. Tu reserva ha sido agendada para el día: 📅 ${diaStr} ${dateParts[2]} de ${mesStr} - ${dateParts[0]} ⏰ Hora: ${hStr} 📍 Sede CALI – Chipichape.`;
-            
+            let [hh, mm] = formData.hora.split(':');
+            let hInt = parseInt(hh, 10);
+            const ampm = hInt >= 12 ? 'PM' : 'AM';
+            if (hInt > 12) hInt -= 12;
+            if (hInt === 0) hInt = 12;
+            const hStr = `${hInt.toString().padStart(2, '0')}:${mm} ${ampm}`;
+
+            const locName = locations.find((l) => String(l.id) === String(locationId))?.name || 'Sede Principal';
+            const scheduleDetails = `Hola ${formData.nombre}, te escribimos de CLUB DE ALISADOS LARGE SAS. Tu reserva ha sido agendada para el día: 📅 ${diaStr} ${dateParts[2]} de ${mesStr} - ${dateParts[0]} ⏰ Hora: ${hStr} 📍 Sede ${locName}.`;
+
             if (onSubmit) {
                 onSubmit(scheduleDetails, formData);
             }
-            
-            onClose();
 
+            // If deposit failed, keep modal open so user sees the exact reason
+            if (!progress.depositError) {
+                onClose();
+            }
         } catch (error) {
-            console.error('Error submitting appointment:', error);
             setErrorMsg(error.message);
+            setStepResults(progress);
         } finally {
             setIsSubmitting(false);
         }
@@ -284,144 +501,312 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
     if (!isOpen) return null;
 
     return (
-        <div className="modal-overlay" style={{
-            position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.1)', pointerEvents: 'none',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999
-        }}>
-            <motion.div 
-                className="modal-content" 
+        <div
+            className="modal-overlay"
+            style={{
+                position: 'fixed',
+                inset: 0,
+                backgroundColor: 'rgba(0,0,0,0.25)',
+                pointerEvents: 'auto',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                zIndex: 9999,
+                padding: '12px'
+            }}
+        >
+            <motion.div
+                className="modal-content"
                 drag
                 dragMomentum={false}
                 style={{
-                background: 'white', borderRadius: '8px', width: '100%', pointerEvents: 'auto',
-                maxWidth: '500px', padding: '20px', maxHeight: '90vh', overflowY: 'auto',
-                boxShadow: '0px 10px 30px rgba(0,0,0,0.2)'
-            }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
-                    <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <Calendar size={20} color="var(--color-primary)" />
-                        Agendar Cita en Sistema
+                    background: 'white',
+                    borderRadius: '12px',
+                    width: '100%',
+                    pointerEvents: 'auto',
+                    maxWidth: '540px',
+                    padding: '20px',
+                    maxHeight: '92vh',
+                    overflowY: 'auto',
+                    boxShadow: '0px 18px 40px rgba(15,23,42,0.25)'
+                }}
+            >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                    <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px', fontSize: '17px' }}>
+                        <Calendar size={20} color="#4f46e5" />
+                        Agendar en Lizto
                     </h3>
-                    <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
+                    <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
                         <X size={20} />
                     </button>
                 </div>
 
                 {errorMsg && (
-                    <div style={{ backgroundColor: '#fee2e2', color: '#b91c1c', padding: '10px', borderRadius: '6px', marginBottom: '15px', fontSize: '13px' }}>
-                        {errorMsg}
+                    <div style={{ background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', padding: '10px 12px', borderRadius: '8px', fontSize: '13px', marginBottom: '12px', display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
+                        <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                        <span>{errorMsg}</span>
                     </div>
                 )}
 
-                <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-                    
-                    <div className="form-group">
-                        <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', fontWeight: 'bold' }}>Nombre</label>
-                        <input type="text" name="nombre" value={formData.nombre} onChange={handleChange} required
-                            style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #ddd' }} />
+                {infoMsg && (
+                    <div style={{ background: '#eef2ff', color: '#4338ca', border: '1px solid #c7d2fe', padding: '9px 12px', borderRadius: '8px', fontSize: '12.5px', marginBottom: '12px' }}>
+                        {infoMsg}
+                    </div>
+                )}
+
+                {stepResults && (
+                    <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '10px 12px', borderRadius: '8px', fontSize: '12.5px', marginBottom: '12px', color: '#166534' }}>
+                        {stepResults.customer && <div>✅ {stepResults.customer}</div>}
+                        {stepResults.reservation && <div>✅ {stepResults.reservation}</div>}
+                        {stepResults.deposit && <div>✅ {stepResults.deposit}</div>}
+                        {stepResults.depositError && (
+                            <div style={{ color: '#b91c1c', marginTop: 4 }}>
+                                ⚠️ Cita creada, pero el abono falló: {stepResults.depositError}
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    {locations.length > 1 && (
+                        <div>
+                            <label style={labelStyle}>Sede Lizto</label>
+                            <select
+                                value={locationId}
+                                onChange={(e) => {
+                                    const next = e.target.value;
+                                    setLocationId(next);
+                                    setEspecialistas([]);
+                                    setFormData((prev) => ({ ...prev, especialista_id: '', service_id: '' }));
+                                    loadLocationData(next);
+                                }}
+                                style={inputStyle}
+                            >
+                                {locations.map((loc) => (
+                                    <option key={loc.id} value={String(loc.id)}>
+                                        {loc.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
+
+                    {/* Customer status & lookup */}
+                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px 12px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: 8 }}>
+                            <div style={{ fontSize: '12.5px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, color: matchedCustomer ? '#15803d' : '#475569' }}>
+                                {customerSearching ? (
+                                    <><Loader2 size={14} className="spin" /> Buscando cliente en Lizto...</>
+                                ) : matchedCustomer ? (
+                                    <><UserCheck size={14} /> Cliente en Lizto: {matchedCustomer.full_name}</>
+                                ) : customerLookupDone ? (
+                                    <><UserPlus size={14} /> Se creará cliente nuevo en Lizto</>
+                                ) : (
+                                    'Datos del cliente'
+                                )}
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => searchCustomerInLizto(formData.cedula || formData.telefono || formData.nombre, locationId)}
+                                disabled={!liztoReady || customerSearching}
+                                style={{ fontSize: '11.5px', padding: '3px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', background: 'white', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                            >
+                                <Search size={12} /> Buscar
+                            </button>
+                        </div>
+
+                        {customerCandidates.length > 0 && (
+                            <div style={{ marginBottom: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                <div style={{ fontSize: '11px', color: '#64748b' }}>Posibles coincidencias (elige una):</div>
+                                {customerCandidates.map((cand) => (
+                                    <button
+                                        key={cand.id}
+                                        type="button"
+                                        onClick={() => {
+                                            setMatchedCustomer(cand);
+                                            setCustomerCandidates([]);
+                                            setFormData((prev) => ({
+                                                ...prev,
+                                                nombre: cand.full_name || prev.nombre,
+                                                cedula: cand.identification || prev.cedula,
+                                                telefono: cand.cellphone || prev.telefono,
+                                                correo: cand.email || prev.correo
+                                            }));
+                                        }}
+                                        style={{ textAlign: 'left', padding: '5px 8px', borderRadius: '6px', border: '1px solid #c7d2fe', background: '#eef2ff', fontSize: '12px', cursor: 'pointer' }}
+                                    >
+                                        <strong>{cand.full_name}</strong> · ID: {cand.identification || '—'} · Cel: {cand.cellphone || '—'}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                            <div style={{ gridColumn: '1 / -1' }}>
+                                <label style={labelStyle}>Nombre Completo *</label>
+                                <input name="nombre" value={formData.nombre} onChange={handleChange} required style={inputStyle} />
+                            </div>
+                            <div>
+                                <label style={labelStyle}>Cédula</label>
+                                <input name="cedula" value={formData.cedula} onChange={handleChange} style={inputStyle} />
+                            </div>
+                            <div>
+                                <label style={labelStyle}>Celular</label>
+                                <input name="telefono" value={formData.telefono} onChange={handleChange} style={inputStyle} />
+                            </div>
+                            <div style={{ gridColumn: '1 / -1' }}>
+                                <label style={labelStyle}>Correo</label>
+                                <input type="email" name="correo" value={formData.correo} onChange={handleChange} style={inputStyle} />
+                            </div>
+                        </div>
                     </div>
 
-                    <div style={{ display: 'flex', gap: '15px' }}>
-                        <div className="form-group" style={{ flex: 1 }}>
-                            <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', fontWeight: 'bold' }}>Cédula</label>
-                            <input type="text" name="cedula" value={formData.cedula} onChange={handleChange} required
-                                style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #ddd' }} />
-                        </div>
-                        <div className="form-group" style={{ flex: 1 }}>
-                            <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', fontWeight: 'bold' }}>Teléfono</label>
-                            <input type="text" name="telefono" value={formData.telefono} onChange={handleChange} required
-                                style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #ddd' }} />
-                        </div>
-                    </div>
-
-                    <div className="form-group">
-                        <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', fontWeight: 'bold' }}>Correo Electrónico</label>
-                        <input type="email" name="correo" value={formData.correo} onChange={handleChange} 
-                            style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #ddd' }} />
-                    </div>
-
-                    {/* Date and Time Section linked to API Check */}
-                    <div style={{ display: 'flex', gap: '15px', alignItems: 'flex-end', backgroundColor: '#f9f9f9', padding: '10px', borderRadius: '6px', border: '1px solid #eee' }}>
-                        <div className="form-group" style={{ flex: 1 }}>
-                            <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', fontWeight: 'bold' }}>Fecha</label>
-                            <input type="date" name="fecha" value={formData.fecha} onChange={handleChange} required
-                                style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #ddd' }} />
-                        </div>
-                        <div className="form-group" style={{ flex: 1 }}>
-                            <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', fontWeight: 'bold' }}>Hora</label>
-                            <input type="time" name="hora" value={formData.hora} onChange={handleChange} required
-                                style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #ddd' }} />
-                        </div>
-                        <button type="button" onClick={consultarDisponibilidad} disabled={isLoadingEspecialistas}
-                            style={{ padding: '8px 12px', background: 'var(--color-primary)', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', height: '36px' }}>
-                            {isLoadingEspecialistas ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}
-                            Buscar
-                        </button>
-                    </div>
-
-                    <div className="form-group">
-                        <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', fontWeight: 'bold' }}>Especialista Disponible</label>
-                        <select name="especialista_id" value={formData.especialista_id} onChange={handleChange} required disabled={especialistas.length === 0}
-                            style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #ddd', backgroundColor: especialistas.length === 0 ? '#f3f4f6' : 'white' }}>
-                            <option value="">{especialistas.length === 0 ? 'Primero consulte disponibilidad 👆' : 'Seleccione especialista...'}</option>
-                            {especialistas.map(esp => (
-                                <option key={esp.id} value={esp.id}>
-                                    {esp.nombre_completo}
+                    {/* Service */}
+                    <div>
+                        <label style={labelStyle}>
+                            Servicio {loadingMeta ? '(cargando...)' : selectedService ? `· ${selectedService.duration_minutes} min` : ''}
+                        </label>
+                        <select name="service_id" value={formData.service_id} onChange={handleChange} required style={inputStyle}>
+                            <option value="">Selecciona un servicio...</option>
+                            {services.map((s) => (
+                                <option key={s.id} value={String(s.id)}>
+                                    {s.name} ({s.duration_minutes} min{s.price ? ` · $${s.price.toLocaleString('es-CO')}` : ''})
                                 </option>
                             ))}
                         </select>
                     </div>
 
-                    <div style={{ display: 'flex', gap: '15px' }}>
-                        <div className="form-group" style={{ flex: 1 }}>
-                            <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', fontWeight: 'bold' }}>Servicio</label>
-                            <select name="servicios" value={formData.servicios} onChange={handleChange} 
-                                style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #ddd' }}>
-                                <option value="alisado">Alisado</option>
-                                <option value="repolarizacion">Repolarización</option>
-                            </select>
+                    {/* Date, time & availability */}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '8px', alignItems: 'end' }}>
+                        <div>
+                            <label style={labelStyle}>Fecha *</label>
+                            <input type="date" name="fecha" value={formData.fecha} onChange={handleChange} required style={inputStyle} />
                         </div>
-                        <div className="form-group" style={{ flex: 1 }}>
-                            <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', fontWeight: 'bold' }}>Abono</label>
-                            <select name="abono" value={formData.abono} onChange={handleChange} 
-                                style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #ddd' }}>
+                        <div>
+                            <label style={labelStyle}>Hora *</label>
+                            <input type="time" name="hora" value={formData.hora} onChange={handleChange} required style={inputStyle} />
+                        </div>
+                        <button
+                            type="button"
+                            onClick={consultarDisponibilidad}
+                            disabled={!liztoReady || isLoadingEspecialistas}
+                            style={{ height: '36px', padding: '0 12px', borderRadius: '6px', border: 'none', background: '#4f46e5', color: 'white', fontWeight: 600, fontSize: '13px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                        >
+                            {isLoadingEspecialistas ? <Loader2 size={14} className="spin" /> : <Search size={14} />}
+                            Ver libres
+                        </button>
+                    </div>
+
+                    {/* Specialist */}
+                    <div>
+                        <label style={labelStyle}>Especialista *</label>
+                        <select name="especialista_id" value={formData.especialista_id} onChange={handleChange} required style={inputStyle}>
+                            <option value="">
+                                {especialistas.length ? 'Selecciona especialista...' : 'Haz clic en "Ver libres" primero'}
+                            </option>
+                            {especialistas.map((esp) => (
+                                <option key={esp.id} value={String(esp.id)}>
+                                    {esp.available ? '✅ ' : '⛔ '}
+                                    {esp.full_name}
+                                    {!esp.available && esp.conflicts?.length ? ` (${esp.conflicts[0]})` : ''}
+                                </option>
+                            ))}
+                        </select>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '12px', color: '#64748b', marginTop: 4, cursor: 'pointer' }}>
+                            <input type="checkbox" name="ignore_schedule" checked={formData.ignore_schedule} onChange={handleChange} />
+                            Ignorar horario/disponibilidad (forzar cita)
+                        </label>
+                    </div>
+
+                    {/* Deposit / Abono */}
+                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px 12px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: formData.abono === 'si' ? '8px' : 0 }}>
+                            <label style={{ ...labelStyle, marginBottom: 0 }}>¿Registrar abono en Lizto?</label>
+                            <select name="abono" value={formData.abono} onChange={handleChange} style={{ ...inputStyle, width: '100px', padding: '5px 8px' }}>
                                 <option value="si">Sí</option>
                                 <option value="no">No</option>
                             </select>
                         </div>
+
                         {formData.abono === 'si' && (
-                            <div className="form-group" style={{ flex: 1 }}>
-                                <label style={{ display: 'block', fontSize: '14px', marginBottom: '4px', fontWeight: 'bold' }}>Valor Abono ($)</label>
-                                <input type="number" name="valor" value={formData.valor} onChange={handleChange} 
-                                    style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #ddd' }} />
-                            </div>
+                            <>
+                                {registerState && !registerState.is_open && (
+                                    <div style={{ fontSize: '11.5px', color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', padding: '6px 8px', borderRadius: '6px', marginBottom: '8px' }}>
+                                        ⚠️ La caja de esta sede figura como cerrada en Lizto. La cita se creará igual, pero el abono podría requerir abrir caja.
+                                    </div>
+                                )}
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                                    <div>
+                                        <label style={labelStyle}>Valor (COP)</label>
+                                        <input type="number" name="valor" value={formData.valor} onChange={handleChange} min="0" style={inputStyle} />
+                                    </div>
+                                    <div>
+                                        <label style={labelStyle}>Método de pago</label>
+                                        <select name="pay_method_id" value={formData.pay_method_id} onChange={handleChange} style={inputStyle}>
+                                            <option value="">Selecciona...</option>
+                                            {paymentMethods.map((pm) => (
+                                                <option key={pm.id} value={String(pm.id)}>
+                                                    {pm.name}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    {voucherCategories.length > 0 && (
+                                        <div style={{ gridColumn: '1 / -1' }}>
+                                            <label style={labelStyle}>Categoría de abono / bono</label>
+                                            <select name="voucher_category_id" value={formData.voucher_category_id} onChange={handleChange} style={inputStyle}>
+                                                {voucherCategories.map((vc) => (
+                                                    <option key={vc.id} value={String(vc.id)}>
+                                                        {vc.name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    )}
+                                </div>
+                            </>
                         )}
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
-                        <button type="button" onClick={onClose} style={{
-                            padding: '8px 16px', background: '#f1f1f1', border: 'none', borderRadius: '4px', cursor: 'pointer'
-                        }}>
-                            Cancelar
-                        </button>
-                        <button type="submit" disabled={isSubmitting || !formData.especialista_id} style={{
-                            padding: '8px 16px', background: 'var(--color-primary)', color: 'white', border: 'none', borderRadius: '4px', 
-                            cursor: (!formData.especialista_id || isSubmitting) ? 'not-allowed' : 'pointer',
-                            opacity: (!formData.especialista_id || isSubmitting) ? 0.6 : 1,
-                            display: 'flex', alignItems: 'center', gap: '6px'
-                        }}>
-                            {isSubmitting && <Loader2 size={16} className="animate-spin" />}
-                            Confirmar y Agendar
-                        </button>
+                    <div>
+                        <label style={labelStyle}>Nota / Referencia de pago</label>
+                        <input name="referencia" value={formData.referencia} onChange={handleChange} placeholder="Ej: Abono Nequi ref 1234" style={inputStyle} />
                     </div>
 
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            style={{ padding: '9px 16px', borderRadius: '8px', border: '1px solid #d1d5db', background: 'white', cursor: 'pointer', fontWeight: 600, fontSize: '13.5px' }}
+                        >
+                            Cancelar
+                        </button>
+                        <button
+                            type="submit"
+                            disabled={!liztoReady || isSubmitting}
+                            style={{
+                                padding: '9px 18px',
+                                borderRadius: '8px',
+                                border: 'none',
+                                background: (!liztoReady || isSubmitting) ? '#94a3b8' : 'linear-gradient(135deg, #4f46e5, #7c3aed)',
+                                color: 'white',
+                                cursor: (!liztoReady || isSubmitting) ? 'not-allowed' : 'pointer',
+                                fontWeight: 700,
+                                fontSize: '13.5px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px'
+                            }}
+                        >
+                            {isSubmitting ? (
+                                <><Loader2 size={15} className="spin" /> Agendando...</>
+                            ) : (
+                                <><CheckCircle2 size={15} /> Agendar en Lizto</>
+                            )}
+                        </button>
+                    </div>
                 </form>
             </motion.div>
-            
-            <style>{`
-                .animate-spin { animation: spin 1s linear infinite; }
-                @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-            `}</style>
         </div>
     );
 };

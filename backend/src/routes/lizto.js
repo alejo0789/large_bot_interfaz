@@ -411,4 +411,144 @@ router.get('/clients/export', async (req, res) => {
     }
 });
 
+// ─── Booking / Customers / Deposits Proxy Routes ─────────────────────────────
+
+// GET /api/lizto/customers/search
+router.get('/customers/search', async (req, res) => {
+    const scope = getScopeKey(req);
+    try {
+        const result = await callMicroWithAutoRelogin(scope, {
+            method: 'get',
+            url: `${LIZTO_SERVICE_URL}/api/customers/search`,
+            params: {
+                q: req.query.q || '',
+                location_id: req.query.location_id,
+                limit: req.query.limit || 15
+            }
+        });
+        if (result.missingCredentials) {
+            return res.status(422).json({ error: 'Primero conecta tu cuenta de Lizto en el módulo Reportes Lizto.', needs_credentials: true });
+        }
+        return res.json(result.resp.data);
+    } catch (err) {
+        return handleAxiosError(res, err);
+    }
+});
+
+// POST /api/lizto/customers
+router.post('/customers', async (req, res) => {
+    const scope = getScopeKey(req);
+    try {
+        const result = await callMicroWithAutoRelogin(scope, {
+            method: 'post',
+            url: `${LIZTO_SERVICE_URL}/api/customers`,
+            data: req.body
+        });
+        if (result.missingCredentials) {
+            return res.status(422).json({ error: 'Primero conecta tu cuenta de Lizto en el módulo Reportes Lizto.', needs_credentials: true });
+        }
+        return res.json(result.resp.data);
+    } catch (err) {
+        return handleAxiosError(res, err);
+    }
+});
+
+// GET /api/lizto/services
+router.get('/services', async (req, res) => {
+    const scope = getScopeKey(req);
+    try {
+        const result = await callMicroWithAutoRelogin(scope, {
+            method: 'get',
+            url: `${LIZTO_SERVICE_URL}/api/services`,
+            params: {
+                q: req.query.q || '',
+                location_id: req.query.location_id
+            }
+        });
+        if (result.missingCredentials) {
+            return res.status(422).json({ error: 'Primero conecta tu cuenta de Lizto en el módulo Reportes Lizto.', needs_credentials: true });
+        }
+        return res.json(result.resp.data);
+    } catch (err) {
+        return handleAxiosError(res, err);
+    }
+});
+
+// GET /api/lizto/calendar/availability
+router.get('/calendar/availability', async (req, res) => {
+    const scope = getScopeKey(req);
+    try {
+        const result = await callMicroWithAutoRelogin(scope, {
+            method: 'get',
+            url: `${LIZTO_SERVICE_URL}/api/calendar/availability`,
+            params: {
+                date: req.query.date,
+                time: req.query.time,
+                duration_minutes: req.query.duration_minutes || 60,
+                location_id: req.query.location_id
+            }
+        });
+        if (result.missingCredentials) {
+            return res.status(422).json({ error: 'Primero conecta tu cuenta de Lizto en el módulo Reportes Lizto.', needs_credentials: true });
+        }
+        return res.json(result.resp.data);
+    } catch (err) {
+        return handleAxiosError(res, err);
+    }
+});
+
+// POST /api/lizto/reservations
+router.post('/reservations', async (req, res) => {
+    const scope = getScopeKey(req);
+    try {
+        const result = await callMicroWithAutoRelogin(scope, {
+            method: 'post',
+            url: `${LIZTO_SERVICE_URL}/api/reservations`,
+            data: req.body
+        });
+        if (result.missingCredentials) {
+            return res.status(422).json({ error: 'Primero conecta tu cuenta de Lizto en el módulo Reportes Lizto.', needs_credentials: true });
+        }
+        return res.json(result.resp.data);
+    } catch (err) {
+        return handleAxiosError(res, err);
+    }
+});
+
+// GET /api/lizto/billing/meta
+router.get('/billing/meta', async (req, res) => {
+    const scope = getScopeKey(req);
+    try {
+        const result = await callMicroWithAutoRelogin(scope, {
+            method: 'get',
+            url: `${LIZTO_SERVICE_URL}/api/billing/meta`,
+            params: { location_id: req.query.location_id }
+        });
+        if (result.missingCredentials) {
+            return res.status(422).json({ error: 'Primero conecta tu cuenta de Lizto en el módulo Reportes Lizto.', needs_credentials: true });
+        }
+        return res.json(result.resp.data);
+    } catch (err) {
+        return handleAxiosError(res, err);
+    }
+});
+
+// POST /api/lizto/vouchers/deposit
+router.post('/vouchers/deposit', async (req, res) => {
+    const scope = getScopeKey(req);
+    try {
+        const result = await callMicroWithAutoRelogin(scope, {
+            method: 'post',
+            url: `${LIZTO_SERVICE_URL}/api/vouchers/deposit`,
+            data: req.body
+        });
+        if (result.missingCredentials) {
+            return res.status(422).json({ error: 'Primero conecta tu cuenta de Lizto en el módulo Reportes Lizto.', needs_credentials: true });
+        }
+        return res.json(result.resp.data);
+    } catch (err) {
+        return handleAxiosError(res, err);
+    }
+});
+
 module.exports = router;
