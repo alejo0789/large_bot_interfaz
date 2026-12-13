@@ -204,15 +204,52 @@ router.get('/status', async (req, res) => {
     try {
         const saved = await getSavedCredentials(scope.userId, scope.tenantSlug);
         let configData = null;
-        try {
-            const cfgResp = await axios.get(`${LIZTO_SERVICE_URL}/api/config`, {
-                headers: buildMicroHeaders(null),
-                timeout: 10000
-            });
-            configData = cfgResp.data;
-        } catch (cfgErr) {
-            // Keep status usable even if microservice is momentarily offline
-            console.warn('⚠️ No se pudo leer /api/config del microservicio Lizto:', cfgErr.message);
+        let serviceOnline = false;
+
+        if (saved) {
+            try {
+                const meResult = await callMicroWithAutoRelogin(scope, {
+                    method: 'get',
+                    url: `${LIZTO_SERVICE_URL}/api/auth/me`,
+                    timeout: 25000
+                });
+                if (meResult.resp?.data) {
+                    configData = {
+                        default_location_id: meResult.resp.data.default_location_id,
+                        locations: meResult.resp.data.locations || [],
+                        today: meResult.resp.data.today
+                    };
+                    serviceOnline = true;
+                }
+            } catch (meErr) {
+                console.warn('⚠️ No se pudo leer /api/auth/me del microservicio Lizto:', meErr.message);
+                // If credentials were rejected (401), surface needs_credentials cleanly
+                if (meErr.response?.status === 401) {
+                    return res.json({
+                        configured: false,
+                        email: saved.lizto_email,
+                        invalid_credentials: true,
+                        tenant_slug: scope.tenantSlug,
+                        service_online: true,
+                        locations: [],
+                        default_location_id: null,
+                        today: new Date().toISOString().slice(0, 10)
+                    });
+                }
+            }
+        }
+
+        if (!configData) {
+            try {
+                const cfgResp = await axios.get(`${LIZTO_SERVICE_URL}/api/config`, {
+                    headers: buildMicroHeaders(null),
+                    timeout: 10000
+                });
+                configData = cfgResp.data;
+                serviceOnline = true;
+            } catch (cfgErr) {
+                console.warn('⚠️ No se pudo leer /api/config del microservicio Lizto:', cfgErr.message);
+            }
         }
 
         return res.json({
@@ -220,7 +257,7 @@ router.get('/status', async (req, res) => {
             email: saved?.lizto_email || null,
             updated_at: saved?.updated_at || null,
             tenant_slug: scope.tenantSlug,
-            service_online: Boolean(configData),
+            service_online: serviceOnline,
             ...(configData || { locations: [], default_location_id: null, today: new Date().toISOString().slice(0, 10) })
         });
     } catch (err) {
