@@ -75,6 +75,246 @@ const labelStyle = {
     marginBottom: '4px'
 };
 
+const timeToMinutes = (hhmm) => {
+    const parts = String(hhmm || '').split(':');
+    if (parts.length < 2) return 0;
+    return parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
+};
+
+const GRID_START_HOUR = 7;
+const GRID_END_HOUR = 20;
+const HOUR_HEIGHT = 44; // px per hour
+const GRID_HOURS = Array.from({ length: GRID_END_HOUR - GRID_START_HOUR }, (_, i) => GRID_START_HOUR + i);
+
+const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTime, selectedDuration, onPickSlot }) => {
+    const totalHeight = GRID_HOURS.length * HOUR_HEIGHT;
+    const reqStartMin = selectedTime ? timeToMinutes(selectedTime) : -1;
+    const reqEndMin = reqStartMin >= 0 ? reqStartMin + Math.max(15, selectedDuration || 60) : -1;
+
+    return (
+        <div style={{
+            display: 'flex',
+            flexDirection: 'column',
+            minWidth: 0,
+            border: '1px solid #e2e8f0',
+            borderRadius: '10px',
+            background: '#ffffff',
+            overflow: 'hidden',
+            height: '100%',
+            maxHeight: '76vh'
+        }}>
+            <div style={{
+                padding: '10px 12px',
+                borderBottom: '1px solid #e2e8f0',
+                background: '#f8fafc',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                flexShrink: 0
+            }}>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>
+                    📅 Agenda del día · {date}
+                </div>
+                <div style={{ display: 'flex', gap: '10px', fontSize: '11px', color: '#475569', flexWrap: 'wrap' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span style={{ width: 10, height: 10, borderRadius: 3, background: '#dbeafe', border: '1px solid #60a5fa' }} />
+                        Cita
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span style={{ width: 10, height: 10, borderRadius: 3, background: '#fee2e2', border: '1px solid #f87171' }} />
+                        Bloqueo
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span style={{ width: 10, height: 10, borderRadius: 3, background: '#ede9fe', border: '1px solid #7c3aed' }} />
+                        Tu cita
+                    </span>
+                </div>
+            </div>
+
+            <div style={{ overflow: 'auto', flex: 1, position: 'relative' }}>
+                <div style={{ display: 'inline-flex', minWidth: '100%' }}>
+                    {/* Time axis */}
+                    <div style={{
+                        position: 'sticky',
+                        left: 0,
+                        zIndex: 5,
+                        background: '#f8fafc',
+                        borderRight: '1px solid #e2e8f0',
+                        width: 52,
+                        flexShrink: 0
+                    }}>
+                        <div style={{
+                            position: 'sticky',
+                            top: 0,
+                            zIndex: 6,
+                            height: 44,
+                            background: '#f8fafc',
+                            borderBottom: '1px solid #e2e8f0'
+                        }} />
+                        <div style={{ position: 'relative', height: totalHeight }}>
+                            {GRID_HOURS.map((h) => (
+                                <div
+                                    key={h}
+                                    style={{
+                                        height: HOUR_HEIGHT,
+                                        fontSize: '11px',
+                                        color: '#64748b',
+                                        fontWeight: 600,
+                                        textAlign: 'right',
+                                        paddingRight: 6,
+                                        paddingTop: 2,
+                                        boxSizing: 'border-box',
+                                        borderBottom: '1px solid #f1f5f9'
+                                    }}
+                                >
+                                    {String(h).padStart(2, '0')}:00
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Specialist columns */}
+                    {specialists.map((esp) => {
+                        const isSelectedCol = String(esp.id) === String(selectedStaffId);
+                        const firstName = String(esp.full_name || '').split(' ')[0];
+                        return (
+                            <div
+                                key={esp.id}
+                                style={{
+                                    width: 118,
+                                    minWidth: 118,
+                                    flex: '1 0 118px',
+                                    borderRight: '1px solid #e2e8f0',
+                                    display: 'flex',
+                                    flexDirection: 'column'
+                                }}
+                            >
+                                {/* Sticky column header */}
+                                <div
+                                    title={esp.full_name}
+                                    style={{
+                                        position: 'sticky',
+                                        top: 0,
+                                        zIndex: 4,
+                                        height: 44,
+                                        padding: '4px 6px',
+                                        boxSizing: 'border-box',
+                                        borderBottom: '1px solid #e2e8f0',
+                                        background: isSelectedCol ? '#ede9fe' : (esp.available ? '#f0fdf4' : '#fef2f2'),
+                                        color: isSelectedCol ? '#5b21b6' : (esp.available ? '#166534' : '#991b1b'),
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        textAlign: 'center',
+                                        fontSize: '11px',
+                                        fontWeight: 700,
+                                        lineHeight: 1.15
+                                    }}
+                                >
+                                    <span style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                        {firstName}
+                                    </span>
+                                    <span style={{ fontSize: '9.5px', fontWeight: 600, opacity: 0.85 }}>
+                                        {esp.available ? 'Libre' : 'Ocupado'}
+                                    </span>
+                                </div>
+
+                                {/* Hour slots + absolute event blocks */}
+                                <div style={{ position: 'relative', height: totalHeight, background: '#ffffff' }}>
+                                    {GRID_HOURS.map((h) => {
+                                        const slotTime = `${String(h).padStart(2, '0')}:00`;
+                                        return (
+                                            <div
+                                                key={h}
+                                                title={`Elegir ${esp.full_name} a las ${slotTime}`}
+                                                onClick={() => onPickSlot(esp.id, slotTime)}
+                                                style={{
+                                                    height: HOUR_HEIGHT,
+                                                    borderBottom: '1px solid #f1f5f9',
+                                                    boxSizing: 'border-box',
+                                                    cursor: 'pointer'
+                                                }}
+                                                onMouseEnter={(e) => { e.currentTarget.style.background = '#f5f3ff'; }}
+                                                onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                                            />
+                                        );
+                                    })}
+
+                                    {/* Selected slot preview */}
+                                    {isSelectedCol && reqStartMin >= GRID_START_HOUR * 60 && reqEndMin > reqStartMin && (
+                                        <div
+                                            style={{
+                                                position: 'absolute',
+                                                left: 2,
+                                                right: 2,
+                                                top: ((reqStartMin - GRID_START_HOUR * 60) / 60) * HOUR_HEIGHT,
+                                                height: Math.max(16, ((Math.min(reqEndMin, GRID_END_HOUR * 60) - reqStartMin) / 60) * HOUR_HEIGHT),
+                                                background: 'rgba(124, 58, 237, 0.2)',
+                                                border: '2px solid #7c3aed',
+                                                borderRadius: 6,
+                                                pointerEvents: 'none',
+                                                zIndex: 2,
+                                                padding: '2px 4px',
+                                                fontSize: '9.5px',
+                                                fontWeight: 700,
+                                                color: '#5b21b6',
+                                                overflow: 'hidden'
+                                            }}
+                                        >
+                                            Tu cita ({selectedTime})
+                                        </div>
+                                    )}
+
+                                    {/* Existing events & blocks */}
+                                    {(esp.events || []).map((ev, idx) => {
+                                        const sMin = Math.max(GRID_START_HOUR * 60, timeToMinutes(ev.start));
+                                        const eMin = Math.min(GRID_END_HOUR * 60, timeToMinutes(ev.end));
+                                        if (eMin <= sMin) return null;
+                                        const isBlock = ev.kind === 'block';
+                                        const top = ((sMin - GRID_START_HOUR * 60) / 60) * HOUR_HEIGHT;
+                                        const height = Math.max(18, ((eMin - sMin) / 60) * HOUR_HEIGHT - 1);
+                                        return (
+                                            <div
+                                                key={idx}
+                                                title={`${ev.start}–${ev.end} · ${ev.title}`}
+                                                style={{
+                                                    position: 'absolute',
+                                                    left: 2,
+                                                    right: 2,
+                                                    top,
+                                                    height,
+                                                    borderRadius: 5,
+                                                    padding: '2px 4px',
+                                                    boxSizing: 'border-box',
+                                                    background: isBlock ? '#fee2e2' : '#dbeafe',
+                                                    border: `1px solid ${isBlock ? '#f87171' : '#60a5fa'}`,
+                                                    color: isBlock ? '#991b1b' : '#1e40af',
+                                                    fontSize: '9.5px',
+                                                    lineHeight: 1.15,
+                                                    overflow: 'hidden',
+                                                    zIndex: 3
+                                                }}
+                                            >
+                                                <div style={{ fontWeight: 700 }}>{ev.start}–{ev.end}</div>
+                                                <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                    {isBlock ? 'Bloqueo' : ev.title}
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        </div>
+    );
+};
+
 const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
     const [formData, setFormData] = useState({
         nombre: '',
@@ -118,6 +358,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
     const [errorMsg, setErrorMsg] = useState('');
     const [infoMsg, setInfoMsg] = useState('');
     const [stepResults, setStepResults] = useState(null);
+    const [bookingSuccess, setBookingSuccess] = useState(false);
 
     const searchCustomerInLizto = useCallback(async (query, locId) => {
         const q = String(query || '').trim();
@@ -170,8 +411,9 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                 const svcJson = await svcRes.json();
                 const items = svcJson.items || [];
                 setServices(items);
+                const defaultCali = items.find((s) => String(s.name || '').toLowerCase().includes('corto/medio hasta la cintura'));
                 const alisado = items.find((s) => String(s.name || '').toLowerCase().includes('alisado'));
-                const picked = alisado || items[0];
+                const picked = defaultCali || alisado || items[0];
                 if (picked) {
                     setFormData((prev) => (prev.service_id ? prev : { ...prev, service_id: String(picked.id) }));
                 }
@@ -275,6 +517,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         setErrorMsg('');
         setInfoMsg('');
         setStepResults(null);
+        setBookingSuccess(false);
         setMatchedCustomer(null);
         setCustomerCandidates([]);
         setCustomerLookupDone(false);
@@ -486,9 +729,9 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                 onSubmit(scheduleDetails, formData);
             }
 
-            // If deposit failed, keep modal open so user sees the exact reason
+            // Show clear success view so user can review IDs and close the modal
             if (!progress.depositError) {
-                onClose();
+                setBookingSuccess(true);
             }
         } catch (error) {
             setErrorMsg(error.message);
@@ -500,13 +743,15 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
 
     if (!isOpen) return null;
 
+    const showCalendarPanel = especialistas.length > 0 && !bookingSuccess;
+
     return (
         <div
             className="modal-overlay"
             style={{
                 position: 'fixed',
                 inset: 0,
-                backgroundColor: 'rgba(0,0,0,0.25)',
+                backgroundColor: 'rgba(0,0,0,0.28)',
                 pointerEvents: 'auto',
                 display: 'flex',
                 alignItems: 'center',
@@ -524,11 +769,12 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                     borderRadius: '12px',
                     width: '100%',
                     pointerEvents: 'auto',
-                    maxWidth: '540px',
+                    maxWidth: showCalendarPanel ? '1140px' : '540px',
                     padding: '20px',
                     maxHeight: '92vh',
                     overflowY: 'auto',
-                    boxShadow: '0px 18px 40px rgba(15,23,42,0.25)'
+                    boxShadow: '0px 18px 40px rgba(15,23,42,0.25)',
+                    transition: 'max-width 0.2s ease'
                 }}
             >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
@@ -554,7 +800,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                     </div>
                 )}
 
-                {stepResults && (
+                {stepResults && !bookingSuccess && (
                     <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '10px 12px', borderRadius: '8px', fontSize: '12.5px', marginBottom: '12px', color: '#166534' }}>
                         {stepResults.customer && <div>✅ {stepResults.customer}</div>}
                         {stepResults.reservation && <div>✅ {stepResults.reservation}</div>}
@@ -567,6 +813,69 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                     </div>
                 )}
 
+                {bookingSuccess ? (
+                    <div style={{ textAlign: 'center', padding: '18px 8px 8px' }}>
+                        <div style={{
+                            width: 60,
+                            height: 60,
+                            borderRadius: '50%',
+                            background: '#dcfce7',
+                            color: '#16a34a',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            margin: '0 auto 14px'
+                        }}>
+                            <CheckCircle2 size={32} />
+                        </div>
+                        <h4 style={{ margin: '0 0 8px', fontSize: 19, fontWeight: 700, color: '#14532d' }}>
+                            ¡Agendado exitoso!
+                        </h4>
+                        <div style={{
+                            background: '#f0fdf4',
+                            border: '1px solid #bbf7d0',
+                            borderRadius: 10,
+                            padding: '12px 14px',
+                            fontSize: 13.5,
+                            color: '#166534',
+                            textAlign: 'left',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 4,
+                            marginBottom: 14
+                        }}>
+                            {stepResults?.customer && <div>✅ {stepResults.customer}</div>}
+                            {stepResults?.reservation && <div>✅ {stepResults.reservation}</div>}
+                            {stepResults?.deposit && <div>✅ {stepResults.deposit}</div>}
+                        </div>
+                        <p style={{ fontSize: 13, color: '#64748b', margin: '0 0 18px' }}>
+                            El mensaje de confirmación ya quedó listo en el cuadro de texto del chat.
+                        </p>
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            style={{
+                                width: '100%',
+                                padding: '11px 18px',
+                                borderRadius: 8,
+                                border: 'none',
+                                background: 'linear-gradient(135deg, #16a34a, #15803d)',
+                                color: 'white',
+                                cursor: 'pointer',
+                                fontWeight: 700,
+                                fontSize: 14.5
+                            }}
+                        >
+                            Cerrar
+                        </button>
+                    </div>
+                ) : (
+                <div style={{
+                    display: 'grid',
+                    gridTemplateColumns: showCalendarPanel ? 'minmax(350px, 420px) minmax(0, 1fr)' : '1fr',
+                    gap: '16px',
+                    alignItems: 'start'
+                }}>
                 <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                     {locations.length > 1 && (
                         <div>
@@ -806,6 +1115,24 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                         </button>
                     </div>
                 </form>
+                {showCalendarPanel && (
+                    <DayScheduleGrid
+                        date={formData.fecha}
+                        specialists={especialistas}
+                        selectedStaffId={formData.especialista_id}
+                        selectedTime={formData.hora}
+                        selectedDuration={selectedService?.duration_minutes || 60}
+                        onPickSlot={(staffId, slotTime) => {
+                            setFormData((prev) => ({
+                                ...prev,
+                                especialista_id: String(staffId),
+                                hora: slotTime
+                            }));
+                        }}
+                    />
+                )}
+                </div>
+                )}
             </motion.div>
         </div>
     );
