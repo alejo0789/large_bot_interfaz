@@ -3,6 +3,7 @@ const { tenantContext } = require('../utils/tenantContext');
 const liztoRouter = require('../routes/lizto');
 const conversationService = require('./conversationService');
 const messageService = require('./messageService');
+const whatsappFactory = require('./whatsappFactory');
 
 const GRAPH_API_VERSION = process.env.WHATSAPP_GRAPH_API_VERSION || 'v22.0';
 const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
@@ -25,8 +26,19 @@ async function ensureReminderTables() {
             last_sent_count INTEGER NOT NULL DEFAULT 0,
             last_failed_count INTEGER NOT NULL DEFAULT 0,
             last_error TEXT,
+            confirmation_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+            confirmation_trigger VARCHAR(120) NOT NULL DEFAULT 'confirmo',
+            confirmation_message TEXT,
+            confirmation_image_url TEXT,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
+    `);
+    await dbManager.masterPool.query(`
+        ALTER TABLE appointment_reminder_configs
+        ADD COLUMN IF NOT EXISTS confirmation_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+        ADD COLUMN IF NOT EXISTS confirmation_trigger VARCHAR(120) NOT NULL DEFAULT 'confirmo',
+        ADD COLUMN IF NOT EXISTS confirmation_message TEXT,
+        ADD COLUMN IF NOT EXISTS confirmation_image_url TEXT
     `);
     await dbManager.masterPool.query(`
         CREATE TABLE IF NOT EXISTS appointment_reminder_logs (
@@ -39,8 +51,13 @@ async function ensureReminderTables() {
             status VARCHAR(30) NOT NULL,
             error TEXT,
             sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            confirmed_at TIMESTAMPTZ,
             UNIQUE (tenant_slug, target_date, reservation_id)
         )
+    `);
+    await dbManager.masterPool.query(`
+        ALTER TABLE appointment_reminder_logs
+        ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMPTZ
     `);
     tablesReady = true;
 }
@@ -108,7 +125,11 @@ async function getConfig(tenantSlug) {
         last_sent_at: null,
         last_sent_count: 0,
         last_failed_count: 0,
-        last_error: null
+        last_error: null,
+        confirmation_enabled: false,
+        confirmation_trigger: 'confirmo',
+        confirmation_message: '',
+        confirmation_image_url: ''
     };
 }
 
@@ -132,13 +153,26 @@ async function upsertConfig(tenantSlug, payload, userId = null) {
         ? payload.variable_mapping
         : (existing.variable_mapping || {});
     const liztoUserId = userId ? String(userId) : (existing.lizto_user_id || null);
+    const confirmationEnabled = payload.confirmation_enabled !== undefined
+        ? Boolean(payload.confirmation_enabled)
+        : Boolean(existing.confirmation_enabled);
+    const confirmationTrigger = payload.confirmation_trigger !== undefined
+        ? (String(payload.confirmation_trigger || '').trim() || 'confirmo')
+        : (existing.confirmation_trigger || 'confirmo');
+    const confirmationMessage = payload.confirmation_message !== undefined
+        ? String(payload.confirmation_message || '')
+        : (existing.confirmation_message || '');
+    const confirmationImageUrl = payload.confirmation_image_url !== undefined
+        ? String(payload.confirmation_image_url || '').trim()
+        : (existing.confirmation_image_url || '');
 
     const { rows } = await dbManager.masterPool.query(
         `INSERT INTO appointment_reminder_configs (
             tenant_slug, enabled, send_time, lizto_user_id, lizto_location_id,
-            template_name, template_language, variable_mapping, updated_at
+            template_name, template_language, variable_mapping,
+            confirmation_enabled, confirmation_trigger, confirmation_message, confirmation_image_url, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, NOW())
         ON CONFLICT (tenant_slug) DO UPDATE SET
             enabled = EXCLUDED.enabled,
             send_time = EXCLUDED.send_time,
@@ -147,6 +181,10 @@ async function upsertConfig(tenantSlug, payload, userId = null) {
             template_name = EXCLUDED.template_name,
             template_language = EXCLUDED.template_language,
             variable_mapping = EXCLUDED.variable_mapping,
+            confirmation_enabled = EXCLUDED.confirmation_enabled,
+            confirmation_trigger = EXCLUDED.confirmation_trigger,
+            confirmation_message = EXCLUDED.confirmation_message,
+            confirmation_image_url = EXCLUDED.confirmation_image_url,
             updated_at = NOW()
         RETURNING *`,
         [
@@ -157,7 +195,11 @@ async function upsertConfig(tenantSlug, payload, userId = null) {
             liztoLocationId,
             templateName,
             templateLanguage,
-            JSON.stringify(variableMapping)
+            JSON.stringify(variableMapping),
+            confirmationEnabled,
+            confirmationTrigger,
+            confirmationMessage,
+            confirmationImageUrl
         ]
     );
     return rows[0];
@@ -450,6 +492,100 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
     };
 }
 
+async function handleIncomingConfirmation({ tenant, tenantPool, phone, messageText }) {
+    if (!tenant?.slug || !phone || !messageText) return false;
+    await ensureReminderTables();
+
+    const config = await getConfig(tenant.slug);
+    if (!config?.confirmation_enabled) return false;
+    if (!config.confirmation_message && !config.confirmation_image_url) return false;
+
+    const normalizedMsg = String(messageText || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+    const triggerWords = String(config.confirmation_trigger || 'confirmo')
+        .split(',')
+        .map((w) => w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim())
+        .filter(Boolean);
+    if (!triggerWords.includes('confirmado')) triggerWords.push('confirmado');
+    if (!triggerWords.includes('confirmo')) triggerWords.push('confirmo');
+
+    const matches = triggerWords.some((w) => normalizedMsg === w || normalizedMsg.includes(w));
+    if (!matches) return false;
+
+    const cleanPhone = normalizeWaPhone(phone);
+    const last10 = cleanPhone.slice(-10);
+    if (!last10) return false;
+
+    const { rows } = await dbManager.masterPool.query(
+        `SELECT id, customer_phone, customer_name
+         FROM appointment_reminder_logs
+         WHERE tenant_slug = $1
+           AND status = 'sent'
+           AND confirmed_at IS NULL
+           AND sent_at >= NOW() - INTERVAL '48 hours'
+           AND RIGHT(REGEXP_REPLACE(COALESCE(customer_phone, ''), '\\D', '', 'g'), 10) = $2
+         ORDER BY sent_at DESC
+         LIMIT 1`,
+        [tenant.slug, last10]
+    );
+
+    const logRow = rows[0];
+    if (!logRow) return false;
+
+    await dbManager.masterPool.query(
+        'UPDATE appointment_reminder_logs SET confirmed_at = NOW() WHERE id = $1',
+        [logRow.id]
+    );
+
+    const db = tenantPool || await dbManager.getPool(tenant.id, tenant.db_connection_string);
+    const textBody = String(config.confirmation_message || '').trim();
+    const imageUrl = String(config.confirmation_image_url || '').trim();
+
+    await tenantContext.run({ tenant, db }, async () => {
+        let sendRes = null;
+        if (imageUrl) {
+            sendRes = await whatsappFactory.sendMedia(phone, imageUrl, 'image', textBody);
+        } else if (textBody) {
+            sendRes = await whatsappFactory.sendText(phone, textBody);
+        }
+        if (sendRes && sendRes.success === false) {
+            console.warn(`⚠️ [ReminderConfirm] Error enviando 2do mensaje a ${phone}:`, sendRes.error);
+            return;
+        }
+        try {
+            const saved = await messageService.create({
+                phone,
+                sender: 'agent',
+                text: textBody || '📷 Imagen de confirmación',
+                status: 'sent',
+                whatsappId: sendRes?.messageId || null,
+                timestamp: new Date().toISOString(),
+                mediaType: imageUrl ? 'image' : null,
+                mediaUrl: imageUrl || null
+            });
+            await conversationService.updateLastMessage(phone, textBody || '📷 Imagen', true);
+            if (global.io) {
+                global.io.to(`tenant:${tenant.slug}:conversation:${phone}`).emit('new-message', {
+                    id: saved.id,
+                    phone,
+                    message: saved.text,
+                    sender_type: 'agent',
+                    sender_name: 'Sistema',
+                    timestamp: saved.timestamp,
+                    media_type: imageUrl ? 'image' : null,
+                    media_url: imageUrl || null
+                });
+            }
+        } catch (_) {}
+    });
+
+    console.log(`✅ [ReminderConfirm] 2do mensaje enviado para ${tenant.slug} -> ${phone}`);
+    return true;
+}
+
 module.exports = {
     ensureReminderTables,
     getTodayColombiaDateAndTime,
@@ -457,5 +593,6 @@ module.exports = {
     getConfig,
     upsertConfig,
     fetchAppointmentsForTenant,
-    sendRemindersForTenant
+    sendRemindersForTenant,
+    handleIncomingConfirmation
 };

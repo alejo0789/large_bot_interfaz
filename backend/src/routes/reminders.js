@@ -1,6 +1,7 @@
 const express = require('express');
 const { tenantContext } = require('../utils/tenantContext');
 const svc = require('../services/appointmentReminderService');
+const { upload, getUploadUrlFromFile } = require('../middleware/upload');
 
 const router = express.Router();
 
@@ -70,6 +71,18 @@ router.post('/send-now', async (req, res) => {
             testPhone: req.body?.test_phone || null
         });
         return res.json({ ok: true, ...result });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+router.post('/upload-image', upload.single('image'), async (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({ error: 'No se recibió ninguna imagen.' });
+        }
+        const imageUrl = getUploadUrlFromFile(req, req.file);
+        return res.json({ ok: true, image_url: imageUrl });
     } catch (err) {
         return res.status(500).json({ error: err.message });
     }

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-    BellRing, Calendar, Clock, RefreshCw, Send, CheckCircle2, AlertCircle, Phone
+    BellRing, Calendar, Clock, RefreshCw, Send, CheckCircle2, AlertCircle, Phone, Image as ImageIcon, Trash2
 } from 'lucide-react';
 import apiFetch from '../../utils/api';
 import { useTenant } from '../../hooks/useTenant';
@@ -55,8 +55,13 @@ const RemindersDashboard = ({ isMobile }) => {
         last_sent_at: null,
         last_sent_count: 0,
         last_failed_count: 0,
-        last_error: null
+        last_error: null,
+        confirmation_enabled: false,
+        confirmation_trigger: 'confirmo',
+        confirmation_message: '',
+        confirmation_image_url: ''
     });
+    const [uploadingImage, setUploadingImage] = useState(false);
     const [tomorrowDate, setTomorrowDate] = useState('');
     const [locations, setLocations] = useState([]);
     const [templates, setTemplates] = useState([]);
@@ -182,6 +187,30 @@ const RemindersDashboard = ({ isMobile }) => {
         });
         return out;
     }, [templateBodyText, templateVarIndices, appointments, config.variable_mapping, config.lizto_location_id, locations, currentTenant, tomorrowDate]);
+
+    const handleUploadConfirmationImage = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setUploadingImage(true);
+        setNotice({ type: '', text: '' });
+        try {
+            const fd = new FormData();
+            fd.append('image', file);
+            const res = await apiFetch('/api/reminders/upload-image', {
+                method: 'POST',
+                body: fd
+            });
+            const json = await res.json();
+            if (!res.ok || !json.image_url) throw new Error(json.error || 'No se pudo subir la imagen');
+            setConfig((prev) => ({ ...prev, confirmation_image_url: json.image_url }));
+            setNotice({ type: 'ok', text: 'Imagen cargada. Recuerda guardar la configuración.' });
+        } catch (err) {
+            setNotice({ type: 'err', text: err.message });
+        } finally {
+            setUploadingImage(false);
+            e.target.value = '';
+        }
+    };
 
     const handleSave = async () => {
         setSaving(true);
@@ -422,6 +451,105 @@ const RemindersDashboard = ({ isMobile }) => {
                     </div>
                 )}
 
+                {/* Segundo mensaje tras confirmación */}
+                <div style={{
+                    backgroundColor: '#f8fafc',
+                    borderRadius: '10px',
+                    border: '1px solid #e2e8f0',
+                    padding: '12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px'
+                }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#1e293b' }}>
+                            Segundo mensaje después de confirmación (Mini flujo)
+                        </span>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(config.confirmation_enabled)}
+                                onChange={(e) => setConfig((prev) => ({ ...prev, confirmation_enabled: e.target.checked }))}
+                            />
+                            Enviar 2do mensaje al confirmar
+                        </label>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
+                        <div>
+                            <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#64748b', marginBottom: '4px' }}>
+                                Texto del botón / palabra clave (también acepta "confirmado")
+                            </label>
+                            <input
+                                type="text"
+                                placeholder="confirmo"
+                                value={config.confirmation_trigger || ''}
+                                onChange={(e) => setConfig((prev) => ({ ...prev, confirmation_trigger: e.target.value }))}
+                                style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.83rem', backgroundColor: 'white' }}
+                            />
+                        </div>
+
+                        <div>
+                            <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#64748b', marginBottom: '4px' }}>
+                                Imagen opcional del segundo mensaje
+                            </label>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <label style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '6px',
+                                    padding: '7px 12px',
+                                    borderRadius: '8px',
+                                    border: '1px solid #cbd5e1',
+                                    backgroundColor: 'white',
+                                    color: '#334155',
+                                    fontSize: '0.8rem',
+                                    fontWeight: 600,
+                                    cursor: uploadingImage ? 'not-allowed' : 'pointer'
+                                }}>
+                                    <ImageIcon size={14} />
+                                    {uploadingImage ? 'Subiendo...' : (config.confirmation_image_url ? 'Cambiar imagen' : 'Subir imagen')}
+                                    <input
+                                        type="file"
+                                        accept="image/*"
+                                        onChange={handleUploadConfirmationImage}
+                                        disabled={uploadingImage}
+                                        style={{ display: 'none' }}
+                                    />
+                                </label>
+                                {config.confirmation_image_url && (
+                                    <>
+                                        <a href={config.confirmation_image_url} target="_blank" rel="noreferrer" style={{ fontSize: '0.78rem', color: '#059669', fontWeight: 600 }}>
+                                            Ver imagen
+                                        </a>
+                                        <button
+                                            type="button"
+                                            onClick={() => setConfig((prev) => ({ ...prev, confirmation_image_url: '' }))}
+                                            style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', padding: 2 }}
+                                            title="Quitar imagen"
+                                        >
+                                            <Trash2 size={14} />
+                                        </button>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#64748b', marginBottom: '4px' }}>
+                            Texto del segundo mensaje (o pie de foto si lleva imagen)
+                        </label>
+                        <textarea
+                            rows={2}
+                            placeholder="¡Perfecto! Tu cita quedó confirmada. Te esperamos con la mejor energía..."
+                            value={config.confirmation_message || ''}
+                            onChange={(e) => setConfig((prev) => ({ ...prev, confirmation_message: e.target.value }))}
+                            style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.83rem', backgroundColor: 'white', resize: 'vertical' }}
+                        />
+                    </div>
+                </div>
+
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
                         <button
@@ -573,19 +701,18 @@ const RemindersDashboard = ({ isMobile }) => {
                                     <th style={{ padding: '10px 14px', fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>Clienta</th>
                                     <th style={{ padding: '10px 14px', fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>WhatsApp</th>
                                     <th style={{ padding: '10px 14px', fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>Servicio</th>
-                                    <th style={{ padding: '10px 14px', fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>Especialista</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {loadingAppts ? (
                                     <tr>
-                                        <td colSpan={5} style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontSize: '0.85rem' }}>
+                                        <td colSpan={4} style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontSize: '0.85rem' }}>
                                             Consultando agenda de mañana en Lizto...
                                         </td>
                                     </tr>
                                 ) : appointments.length === 0 ? (
                                     <tr>
-                                        <td colSpan={5} style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontSize: '0.85rem' }}>
+                                        <td colSpan={4} style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontSize: '0.85rem' }}>
                                             No hay citas agendadas en Lizto para mañana.
                                         </td>
                                     </tr>
@@ -609,9 +736,6 @@ const RemindersDashboard = ({ isMobile }) => {
                                             </td>
                                             <td style={{ padding: '10px 14px', fontSize: '0.82rem', color: '#475569' }}>
                                                 {appt.service_name || '-'}
-                                            </td>
-                                            <td style={{ padding: '10px 14px', fontSize: '0.82rem', color: '#475569' }}>
-                                                {appt.staff_name || '-'}
                                             </td>
                                         </tr>
                                     ))

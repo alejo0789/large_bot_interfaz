@@ -8,6 +8,7 @@ const messageService = require('../services/messageService');
 const conversationService = require('../services/conversationService');
 const whatsappFactory = require('../services/whatsappFactory');
 const n8nService = require('../services/n8nService');
+const appointmentReminderService = require('../services/appointmentReminderService');
 const { pool } = require('../config/database');
 const { normalizePhone, getPureDigits } = require('../utils/phoneUtils');
 const { tenantContext } = require('../utils/tenantContext');
@@ -323,6 +324,17 @@ router.post('/', async (req, res) => {
             // ── Update conversation counters ──
             await conversationService.updateLastMessage(dbPhone, messageText, false, savedMessage.timestamp);
             await conversationService.incrementUnread(dbPhone);
+
+            // ── Auto-send 2nd confirmation message if client confirmed reminder ──
+            try {
+                const ctxDb = tenantContext.getStore()?.db;
+                appointmentReminderService.handleIncomingConfirmation({
+                    tenant,
+                    tenantPool: ctxDb,
+                    phone: dbPhone,
+                    messageText
+                }).catch((err) => console.warn('⚠️ [OfficialWebk] Reminder confirm error:', err.message));
+            } catch (_) {}
 
             // ── Forward to n8n for AI processing if enabled ──
             if (shouldActivateAI && currentState === 'ai_active') {
