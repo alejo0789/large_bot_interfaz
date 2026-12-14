@@ -431,7 +431,10 @@ async function sendDailyReportForTenant(tenant, config, { isTest = false } = {})
 
     let effectiveTemplateName = config?.template_name || '';
     let effectiveTemplateLang = config?.template_language || 'es';
-    if (tenant.whatsapp_provider === 'official' && (!effectiveTemplateName || effectiveTemplateName === 'resumen_diario_ingresos')) {
+    if (
+        tenant.whatsapp_provider === 'official' &&
+        (!effectiveTemplateName || effectiveTemplateName === 'resumen_diario_ingresos' || effectiveTemplateName === DAILY_REPORT_TEMPLATE_NAME)
+    ) {
         const ensured = await ensureDailyReportMetaTemplate(tenant);
         effectiveTemplateName = ensured.name;
         effectiveTemplateLang = ensured.language || 'es';
@@ -439,13 +442,34 @@ async function sendDailyReportForTenant(tenant, config, { isTest = false } = {})
 
     await tenantContext.run({ tenant, db: tenantPool }, async () => {
         if (tenant.whatsapp_provider === 'official' && effectiveTemplateName) {
-            await sendMetaTemplate(
-                tenant,
-                cleanPhone,
-                effectiveTemplateName,
-                effectiveTemplateLang,
-                summary
-            );
+            try {
+                await sendMetaTemplate(
+                    tenant,
+                    cleanPhone,
+                    effectiveTemplateName,
+                    effectiveTemplateLang,
+                    summary
+                );
+            } catch (tplErr) {
+                const msg = String(tplErr?.message || '');
+                if (msg.includes('132001') || msg.toLowerCase().includes('does not exist')) {
+                    let sentFallback = false;
+                    if (effectiveTemplateName === DAILY_REPORT_TEMPLATE_NAME) {
+                        try {
+                            await sendMetaTemplate(tenant, cleanPhone, 'resumen_diario_ingresos', 'es', summary);
+                            sentFallback = true;
+                        } catch (_) {}
+                    }
+                    if (!sentFallback) {
+                        const textRes = await whatsappFactory.sendText(cleanPhone, summary.textMessage);
+                        if (textRes && textRes.success === false) {
+                            throw tplErr;
+                        }
+                    }
+                } else {
+                    throw tplErr;
+                }
+            }
         } else {
             const result = await whatsappFactory.sendText(cleanPhone, summary.textMessage);
             if (result && result.success === false) {
