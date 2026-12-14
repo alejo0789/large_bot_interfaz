@@ -4,8 +4,28 @@ import {
     ArrowDownLeft, ArrowUpRight, WalletCards
 } from 'lucide-react';
 import apiFetch from '../../utils/api';
+import { useTenant } from '../../hooks/useTenant';
+
+const normalizeText = (s) =>
+    String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+
+const matchTenantLocation = (locations, tenant, fallbackId) => {
+    if (!Array.isArray(locations) || locations.length === 0) return fallbackId ? String(fallbackId) : '';
+    const slug = normalizeText(tenant?.slug).replace(/[_-]/g, ' ');
+    const name = normalizeText(tenant?.name);
+    const match = locations.find((loc) => {
+        const lName = normalizeText(loc.name);
+        return (slug && lName.includes(slug)) || (name && lName.includes(name));
+    });
+    return String(match?.id || fallbackId || locations[0].id);
+};
 
 const PaymentsDashboard = ({ isMobile }) => {
+    const { currentTenant } = useTenant();
     const [stats, setStats] = useState(null);
     const [payments, setPayments] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
@@ -24,6 +44,8 @@ const PaymentsDashboard = ({ isMobile }) => {
     const [liztoIncome, setLiztoIncome] = useState(null);
     const [liztoLoading, setLiztoLoading] = useState(false);
     const [liztoError, setLiztoError] = useState('');
+    const [liztoLocations, setLiztoLocations] = useState([]);
+    const [liztoLocationId, setLiztoLocationId] = useState('');
 
     // Calculate effective dates based on range type
     const dates = useMemo(() => {
@@ -50,22 +72,55 @@ const PaymentsDashboard = ({ isMobile }) => {
     }, [dateRangeType, customStartDate, customEndDate]);
 
     useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            try {
+                const res = await apiFetch('/api/lizto/status');
+                const json = await res.json().catch(() => ({}));
+                if (cancelled) return;
+                if (!res.ok || !json.configured) {
+                    setLiztoLocations([]);
+                    setLiztoLocationId('');
+                    setLiztoIncome(null);
+                    setLiztoError('Conecta tu cuenta en Reportes Lizto para ver aquí los ingresos por cuenta.');
+                    return;
+                }
+                const locs = json.locations || [];
+                setLiztoLocations(locs);
+                const matchedId = matchTenantLocation(locs, currentTenant, json.default_location_id);
+                setLiztoLocationId(matchedId);
+            } catch (_) {
+                if (!cancelled) setLiztoError('No se pudo consultar Lizto.');
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [currentTenant]);
+
+    useEffect(() => {
         // Only fetch if we have valid dates
         if (dateRangeType === 'custom' && (!dates.start || !dates.end)) {
             return;
         }
         fetchData();
-        fetchLiztoIncome();
     }, [dates, page, statusFilter, directionFilter]);
 
-    const fetchLiztoIncome = async () => {
-        if (!dates.start || !dates.end) return;
+    useEffect(() => {
+        if (!liztoLocationId) return;
+        if (dateRangeType === 'custom' && (!dates.start || !dates.end)) {
+            return;
+        }
+        fetchLiztoIncome(liztoLocationId);
+    }, [dates, liztoLocationId]);
+
+    const fetchLiztoIncome = async (overrideLocId = liztoLocationId) => {
+        if (!dates.start || !dates.end || !overrideLocId) return;
         setLiztoLoading(true);
         setLiztoError('');
         try {
             const q = new URLSearchParams({
                 from: dates.start,
                 to: dates.end,
+                location_id: String(overrideLocId),
                 only_positive: 'true'
             });
             const res = await apiFetch(`/api/lizto/reports/cash-register-income?${q.toString()}`);
@@ -292,7 +347,29 @@ const PaymentsDashboard = ({ isMobile }) => {
                         <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#1e293b' }}>
                             Ingresos registrados en Lizto
                         </span>
-                        {liztoIncome?.location_name && (
+                        {liztoLocations.length > 1 ? (
+                            <select
+                                value={liztoLocationId}
+                                onChange={(e) => setLiztoLocationId(e.target.value)}
+                                style={{
+                                    fontSize: '0.78rem',
+                                    fontWeight: 600,
+                                    padding: '3px 10px',
+                                    borderRadius: '999px',
+                                    border: '1px solid #c7d2fe',
+                                    backgroundColor: '#eef2ff',
+                                    color: '#4338ca',
+                                    cursor: 'pointer',
+                                    outline: 'none'
+                                }}
+                            >
+                                {liztoLocations.map((loc) => (
+                                    <option key={loc.id} value={String(loc.id)}>
+                                        {loc.name}
+                                    </option>
+                                ))}
+                            </select>
+                        ) : liztoIncome?.location_name ? (
                             <span style={{
                                 fontSize: '0.75rem',
                                 fontWeight: 600,
@@ -303,7 +380,7 @@ const PaymentsDashboard = ({ isMobile }) => {
                             }}>
                                 {liztoIncome.location_name}
                             </span>
-                        )}
+                        ) : null}
                     </div>
                     {liztoIncome && (
                         <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#059669' }}>
