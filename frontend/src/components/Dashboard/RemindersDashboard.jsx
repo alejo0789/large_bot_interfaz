@@ -320,7 +320,8 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                 boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '14px'
+                gap: '14px',
+                flexShrink: 0
             }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
                     <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#1e293b' }}>
@@ -728,7 +729,8 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                 boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
                 overflow: 'hidden',
                 display: 'flex',
-                flexDirection: 'column'
+                flexDirection: 'column',
+                flexShrink: 0
             }}>
                 <div style={{
                     padding: '12px 16px',
