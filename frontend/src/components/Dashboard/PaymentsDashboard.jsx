@@ -282,14 +282,14 @@ const PaymentsDashboard = ({ isMobile }) => {
 
     return (
         <div className="payments-dashboard" style={{
-            padding: isMobile ? '16px' : '24px',
+            padding: isMobile ? '12px' : '16px 20px',
             flex: 1,
             minHeight: 0,
             overflowY: 'auto',
             backgroundColor: '#f8fafc',
             display: 'flex',
             flexDirection: 'column',
-            gap: '24px'
+            gap: '14px'
         }}>
             {/* Header & Date Filters */}
             <div style={{
@@ -379,9 +379,9 @@ const PaymentsDashboard = ({ isMobile }) => {
             {/* Correo verificador de pagos por sede */}
             <div style={{
                 backgroundColor: 'white',
-                borderRadius: '14px',
+                borderRadius: '12px',
                 border: '1px solid #e2e8f0',
-                padding: '12px 16px',
+                padding: '10px 14px',
                 boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
                 display: 'flex',
                 flexWrap: 'wrap',
@@ -468,8 +468,8 @@ const PaymentsDashboard = ({ isMobile }) => {
             {/* KPI Cards */}
             <div style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                gap: '20px'
+                gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                gap: '12px'
             }}>
                 <KPICard
                     title="Ingresos Bancolombia (reales)"
@@ -503,10 +503,10 @@ const PaymentsDashboard = ({ isMobile }) => {
             {/* Ingresos registrados en Lizto (cuentas > 0) */}
             <div style={{
                 backgroundColor: 'white',
-                borderRadius: '14px',
+                borderRadius: '12px',
                 border: '1px solid #e2e8f0',
-                padding: '14px 18px',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+                padding: '12px 16px',
+                boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: '10px'
@@ -812,22 +812,30 @@ const KPICard = ({ title, value, icon, color, subtitle }) => {
 
     return (
         <div style={{
-            backgroundColor: 'white', borderRadius: '16px', padding: '24px',
-            boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06)',
-            border: '1px solid #f1f5f9', display: 'flex', flexDirection: 'column', gap: '12px'
+            backgroundColor: 'white',
+            borderRadius: '12px',
+            padding: '12px 14px',
+            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
+            border: '1px solid #e2e8f0',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '12px'
         }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div style={{
-                    padding: '12px', borderRadius: '12px', backgroundColor: theme.bg,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center'
-                }}>
-                    {React.cloneElement(icon, { style: { color: theme.text } })}
-                </div>
+            <div style={{
+                padding: '9px',
+                borderRadius: '10px',
+                backgroundColor: theme.bg,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+            }}>
+                {React.cloneElement(icon, { style: { color: theme.text, width: '20px', height: '20px' } })}
             </div>
-            <div>
-                <div style={{ fontSize: '2rem', fontWeight: 700, color: '#1e293b', lineHeight: 1 }}>{value}</div>
-                <div style={{ fontSize: '0.875rem', fontWeight: 500, color: '#64748b', marginTop: '6px' }}>{title}</div>
-                {subtitle && <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '4px' }}>{subtitle}</div>}
+            <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', lineHeight: 1.2 }}>{title}</div>
+                <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#1e293b', lineHeight: 1.25, marginTop: '2px' }}>{value}</div>
+                {subtitle && <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: '2px' }}>{subtitle}</div>}
             </div>
         </div>
     );
