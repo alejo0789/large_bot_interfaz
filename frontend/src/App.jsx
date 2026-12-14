@@ -1741,7 +1741,29 @@ const AuthenticatedApp = () => {
 
             {activeTab === 'dashboard' && <Dashboard isMobile={isMobile} />}
             {activeTab === 'payments_dashboard' && <PaymentsDashboard isMobile={isMobile} />}
-            {activeTab === 'reminders' && <RemindersDashboard isMobile={isMobile} />}
+            {activeTab === 'reminders' && (
+                <RemindersDashboard
+                    isMobile={isMobile}
+                    onOpenConversation={(phone, name) => {
+                        const conv = conversations.find(c => sameConversationIdentifier(c?.contact?.phone, phone));
+                        const conversationToOpen = conv || {
+                            id: phone,
+                            contact: {
+                                phone,
+                                name: name || phone
+                            },
+                            lastMessage: '',
+                            rawTimestamp: null,
+                            unread: 0,
+                            aiEnabled: globalDefaultAi,
+                            state: 'ai_active'
+                        };
+                        setSearchQuery('');
+                        handleSelectConversation(conversationToOpen, { preserveTrackingContext: false });
+                        setActiveTab('chat');
+                    }}
+                />
+            )}
             {hasVisitedLizto && (
                 <div style={{
                     display: activeTab === 'lizto_reports' ? 'flex' : 'none',

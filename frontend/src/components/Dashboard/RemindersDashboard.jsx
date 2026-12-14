@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-    BellRing, Calendar, Clock, RefreshCw, Send, CheckCircle2, AlertCircle, Phone, Image as ImageIcon, Trash2
+    BellRing, Calendar, Clock, RefreshCw, Send, CheckCircle2, AlertCircle, MessageSquare, Image as ImageIcon, Trash2
 } from 'lucide-react';
 import apiFetch from '../../utils/api';
 import { useTenant } from '../../hooks/useTenant';
@@ -43,7 +43,7 @@ const formatTime12h = (hm) => {
     return `${h}:${m[2]} ${ampm}`;
 };
 
-const RemindersDashboard = ({ isMobile }) => {
+const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
     const { currentTenant } = useTenant();
     const [config, setConfig] = useState({
         enabled: false,
@@ -699,8 +699,8 @@ const RemindersDashboard = ({ isMobile }) => {
                                 <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                                     <th style={{ padding: '10px 14px', fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>Hora</th>
                                     <th style={{ padding: '10px 14px', fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>Clienta</th>
-                                    <th style={{ padding: '10px 14px', fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>WhatsApp</th>
                                     <th style={{ padding: '10px 14px', fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>Servicio</th>
+                                    <th style={{ padding: '10px 14px', fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>Conversación</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -728,14 +728,36 @@ const RemindersDashboard = ({ isMobile }) => {
                                             <td style={{ padding: '10px 14px', fontSize: '0.84rem', fontWeight: 600, color: '#0f172a' }}>
                                                 {appt.customer_name}
                                             </td>
-                                            <td style={{ padding: '10px 14px', fontSize: '0.84rem', color: appt.cellphone ? '#059669' : '#dc2626', fontWeight: 500 }}>
-                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                                                    <Phone size={13} />
-                                                    {appt.cellphone || 'Sin teléfono'}
-                                                </span>
-                                            </td>
                                             <td style={{ padding: '10px 14px', fontSize: '0.82rem', color: '#475569' }}>
                                                 {appt.service_name || '-'}
+                                            </td>
+                                            <td style={{ padding: '10px 14px', fontSize: '0.82rem' }}>
+                                                {appt.cellphone ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => onOpenConversation && onOpenConversation(appt.cellphone, appt.customer_name)}
+                                                        style={{
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            gap: '5px',
+                                                            padding: '5px 10px',
+                                                            borderRadius: '8px',
+                                                            border: '1px solid #a7f3d0',
+                                                            backgroundColor: '#ecfdf5',
+                                                            color: '#065f46',
+                                                            fontSize: '0.78rem',
+                                                            fontWeight: 600,
+                                                            cursor: 'pointer'
+                                                        }}
+                                                    >
+                                                        <MessageSquare size={13} />
+                                                        Abrir conversación
+                                                    </button>
+                                                ) : (
+                                                    <span style={{ color: '#dc2626', fontSize: '0.78rem', fontWeight: 500 }}>
+                                                        Sin teléfono
+                                                    </span>
+                                                )}
                                             </td>
                                         </tr>
                                     ))
