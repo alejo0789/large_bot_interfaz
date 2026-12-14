@@ -388,6 +388,13 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
             mapping,
             sedeName
         );
+        await dbManager.masterPool.query(
+            `INSERT INTO appointment_reminder_logs (tenant_slug, target_date, reservation_id, customer_phone, customer_name, status, confirmed_at, sent_at)
+             VALUES ($1, $2, $3, $4, $5, 'sent', NULL, NOW())
+             ON CONFLICT (tenant_slug, target_date, reservation_id)
+             DO UPDATE SET customer_phone = EXCLUDED.customer_phone, status = 'sent', confirmed_at = NULL, error = NULL, sent_at = NOW()`,
+            [tenant.slug, targetDate, `TEST-${cleanTestPhone}`, cleanTestPhone, sampleAppt.customer_name || 'Prueba']
+        );
         return {
             target_date: targetDate,
             total_appointments: allItems.length,

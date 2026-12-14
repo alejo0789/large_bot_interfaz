@@ -81,7 +81,10 @@ router.post('/upload-image', upload.single('image'), async (req, res) => {
         if (!req.file) {
             return res.status(400).json({ error: 'No se recibió ninguna imagen.' });
         }
-        const imageUrl = getUploadUrlFromFile(req, req.file);
+        const imageUrl = getUploadUrlFromFile(req.file);
+        if (!imageUrl) {
+            return res.status(500).json({ error: 'No se pudo generar la URL de la imagen.' });
+        }
         return res.json({ ok: true, image_url: imageUrl });
     } catch (err) {
         return res.status(500).json({ error: err.message });

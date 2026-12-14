@@ -536,17 +536,101 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                         </div>
                     </div>
 
-                    <div>
-                        <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#64748b', marginBottom: '4px' }}>
-                            Texto del segundo mensaje (o pie de foto si lleva imagen)
-                        </label>
-                        <textarea
-                            rows={2}
-                            placeholder="¡Perfecto! Tu cita quedó confirmada. Te esperamos con la mejor energía..."
-                            value={config.confirmation_message || ''}
-                            onChange={(e) => setConfig((prev) => ({ ...prev, confirmation_message: e.target.value }))}
-                            style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.83rem', backgroundColor: 'white', resize: 'vertical' }}
-                        />
+                    <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 1.35fr) minmax(260px, 0.9fr)', gap: '14px', alignItems: 'start' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>
+                                    Texto del segundo mensaje (usa *negrita* de WhatsApp)
+                                </label>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                                    {['✅', '💖', '✨', '📅', '📍', '💇‍♀️', '🙏', '⏰', '🌸', '💬'].map((em) => (
+                                        <button
+                                            key={em}
+                                            type="button"
+                                            onClick={() => setConfig((prev) => ({
+                                                ...prev,
+                                                confirmation_message: `${prev.confirmation_message || ''}${em}`
+                                            }))}
+                                            style={{
+                                                border: '1px solid #e2e8f0',
+                                                backgroundColor: 'white',
+                                                borderRadius: '6px',
+                                                padding: '2px 6px',
+                                                fontSize: '0.85rem',
+                                                cursor: 'pointer',
+                                                lineHeight: 1.2
+                                            }}
+                                            title={`Agregar ${em}`}
+                                        >
+                                            {em}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <textarea
+                                rows={5}
+                                placeholder="✅ ¡Perfecto! Tu cita quedó confirmada.\n\n📍 Recuerda llegar 10 minutos antes..."
+                                value={config.confirmation_message || ''}
+                                onChange={(e) => setConfig((prev) => ({ ...prev, confirmation_message: e.target.value }))}
+                                style={{
+                                    width: '100%',
+                                    minHeight: '118px',
+                                    padding: '10px 12px',
+                                    borderRadius: '10px',
+                                    border: '1px solid #cbd5e1',
+                                    fontSize: '0.86rem',
+                                    lineHeight: 1.45,
+                                    backgroundColor: 'white',
+                                    resize: 'vertical'
+                                }}
+                            />
+                        </div>
+
+                        {/* Vista previa estilo WhatsApp */}
+                        <div>
+                            <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', marginBottom: '6px' }}>
+                                Vista previa WhatsApp
+                            </div>
+                            <div style={{
+                                backgroundColor: '#efeae2',
+                                borderRadius: '10px',
+                                padding: '12px',
+                                border: '1px solid #d6d3cd'
+                            }}>
+                                <div style={{
+                                    backgroundColor: '#d9fdd3',
+                                    borderRadius: '10px',
+                                    padding: '8px',
+                                    boxShadow: '0 1px 1px rgba(0,0,0,0.08)',
+                                    maxWidth: '100%',
+                                    overflow: 'hidden'
+                                }}>
+                                    {config.confirmation_image_url && (
+                                        <img
+                                            src={config.confirmation_image_url}
+                                            alt="Vista previa confirmación"
+                                            style={{
+                                                width: '100%',
+                                                maxHeight: '160px',
+                                                objectFit: 'cover',
+                                                borderRadius: '8px',
+                                                marginBottom: config.confirmation_message ? '8px' : 0,
+                                                display: 'block'
+                                            }}
+                                        />
+                                    )}
+                                    <div style={{
+                                        fontSize: '0.82rem',
+                                        color: '#111b21',
+                                        whiteSpace: 'pre-wrap',
+                                        wordBreak: 'break-word',
+                                        lineHeight: 1.4
+                                    }}>
+                                        {config.confirmation_message || (config.confirmation_image_url ? '' : 'Escribe aquí tu mensaje para ver cómo le llegará a la clienta...')}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
