@@ -1,7 +1,9 @@
 const express = require('express');
+const path = require('path');
 const { tenantContext } = require('../utils/tenantContext');
 const svc = require('../services/appointmentReminderService');
-const { upload, getUploadUrlFromFile } = require('../middleware/upload');
+const { upload } = require('../middleware/upload');
+const { config } = require('../config/app');
 
 const router = express.Router();
 
@@ -78,13 +80,21 @@ router.post('/send-now', async (req, res) => {
 
 router.post('/upload-image', upload.single('image'), async (req, res) => {
     try {
-        if (!req.file) {
+        if (!req.file || !req.file.path) {
             return res.status(400).json({ error: 'No se recibió ninguna imagen.' });
         }
-        const imageUrl = getUploadUrlFromFile(req.file);
-        if (!imageUrl) {
-            return res.status(500).json({ error: 'No se pudo generar la URL de la imagen.' });
-        }
+        const relativePath = path.relative(config.uploadDir, req.file.path).replace(/\\/g, '/');
+        const envBase =
+            process.env.PUBLIC_API_URL ||
+            process.env.BACKEND_URL ||
+            (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '') ||
+            (process.env.WEBHOOK_URL ? process.env.WEBHOOK_URL.replace('/evolution', '') : '');
+        const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+        const host = req.headers['x-forwarded-host'] || req.get('host');
+        const baseUrl = String(envBase || (host ? `${proto}://${host}` : config.publicUrl)).replace(/\/+$/, '');
+        const imageUrl = `${baseUrl}/uploads/${relativePath}`;
+
+        await svc.upsertConfig(getTenantSlug(req), { confirmation_image_url: imageUrl }, getUserId(req));
         return res.json({ ok: true, image_url: imageUrl });
     } catch (err) {
         return res.status(500).json({ error: err.message });

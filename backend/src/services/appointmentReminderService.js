@@ -553,8 +553,15 @@ async function handleIncomingConfirmation({ tenant, tenantPool, phone, messageTe
 
     await tenantContext.run({ tenant, db }, async () => {
         let sendRes = null;
+        let usedImage = false;
         if (imageUrl) {
             sendRes = await whatsappFactory.sendMedia(phone, imageUrl, 'image', textBody);
+            if (!sendRes || sendRes.success !== false) {
+                usedImage = true;
+            } else if (textBody) {
+                console.warn(`⚠️ [ReminderConfirm] Falló envío con imagen (${sendRes.error}), enviando solo texto...`);
+                sendRes = await whatsappFactory.sendText(phone, textBody);
+            }
         } else if (textBody) {
             sendRes = await whatsappFactory.sendText(phone, textBody);
         }
@@ -570,8 +577,8 @@ async function handleIncomingConfirmation({ tenant, tenantPool, phone, messageTe
                 status: 'sent',
                 whatsappId: sendRes?.messageId || null,
                 timestamp: new Date().toISOString(),
-                mediaType: imageUrl ? 'image' : null,
-                mediaUrl: imageUrl || null
+                mediaType: usedImage ? 'image' : null,
+                mediaUrl: usedImage ? imageUrl : null
             });
             await conversationService.updateLastMessage(phone, textBody || '📷 Imagen', true);
             if (global.io) {
@@ -582,8 +589,8 @@ async function handleIncomingConfirmation({ tenant, tenantPool, phone, messageTe
                     sender_type: 'agent',
                     sender_name: 'Sistema',
                     timestamp: saved.timestamp,
-                    media_type: imageUrl ? 'image' : null,
-                    media_url: imageUrl || null
+                    media_type: usedImage ? 'image' : null,
+                    media_url: usedImage ? imageUrl : null
                 });
             }
         } catch (_) {}

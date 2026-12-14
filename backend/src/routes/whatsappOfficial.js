@@ -326,18 +326,21 @@ router.post('/', async (req, res) => {
             await conversationService.incrementUnread(dbPhone);
 
             // ── Auto-send 2nd confirmation message if client confirmed reminder ──
+            let confirmationHandled = false;
             try {
                 const ctxDb = tenantContext.getStore()?.db;
-                appointmentReminderService.handleIncomingConfirmation({
+                confirmationHandled = await appointmentReminderService.handleIncomingConfirmation({
                     tenant,
                     tenantPool: ctxDb,
                     phone: dbPhone,
                     messageText
-                }).catch((err) => console.warn('⚠️ [OfficialWebk] Reminder confirm error:', err.message));
-            } catch (_) {}
+                });
+            } catch (err) {
+                console.warn('⚠️ [OfficialWebk] Reminder confirm error:', err.message);
+            }
 
             // ── Forward to n8n for AI processing if enabled ──
-            if (shouldActivateAI && currentState === 'ai_active') {
+            if (!confirmationHandled && shouldActivateAI && currentState === 'ai_active') {
                 try {
                     if (tenant?.n8n_webhook_url) {
                         console.log(`🤖 [OfficialWebk] AI enabled for ${dbPhone}, buffering message for N8N...`);
