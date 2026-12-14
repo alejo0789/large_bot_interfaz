@@ -1,7 +1,7 @@
 const { dbManager } = require('../config/database');
 const { ensureEmailAccountsTable, syncTenantMailbox } = require('../services/paymentEmailService');
 
-const SYNC_INTERVAL_MS = parseInt(process.env.PAYMENT_EMAIL_SYNC_INTERVAL_MS || String(2 * 60 * 1000), 10);
+const SYNC_INTERVAL_MS = parseInt(process.env.PAYMENT_EMAIL_SYNC_INTERVAL_MS || String(60 * 1000), 10);
 
 async function runPaymentEmailSync() {
     try {
@@ -10,7 +10,7 @@ async function runPaymentEmailSync() {
             SELECT a.tenant_slug, t.id as tenant_id, t.db_connection_string
             FROM payment_email_accounts a
             JOIN tenants t ON t.slug = a.tenant_slug
-            WHERE t.is_active = TRUE
+            WHERE COALESCE(t.is_active, TRUE) = TRUE
               AND (a.gmail_refresh_token_enc IS NOT NULL OR a.outlook_refresh_token_enc IS NOT NULL)
         `);
         if (rows.length === 0) return;

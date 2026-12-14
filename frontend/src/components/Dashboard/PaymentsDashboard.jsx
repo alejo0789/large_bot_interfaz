@@ -96,6 +96,14 @@ const PaymentsDashboard = ({ isMobile }) => {
             if (res.ok) {
                 const json = await res.json();
                 setEmailStatus(json);
+                if (json?.gmail?.connected || json?.outlook?.connected) {
+                    apiFetch('/api/payment-email/sync', { method: 'POST' })
+                        .then((r) => (r.ok ? r.json() : null))
+                        .then((syncJson) => {
+                            if (syncJson?.synced > 0) fetchData();
+                        })
+                        .catch(() => {});
+                }
             }
         } catch (_) {}
     };
@@ -103,6 +111,14 @@ const PaymentsDashboard = ({ isMobile }) => {
     useEffect(() => {
         fetchEmailStatus();
     }, [currentTenant]);
+
+    useEffect(() => {
+        const timer = setInterval(() => {
+            if (dateRangeType === 'custom' && (!dates.start || !dates.end)) return;
+            fetchData();
+        }, 60 * 1000);
+        return () => clearInterval(timer);
+    }, [currentTenant, dateRangeType, dates]);
 
     useEffect(() => {
         const onPopupMessage = (event) => {
@@ -483,11 +499,18 @@ const PaymentsDashboard = ({ isMobile }) => {
                     )}
 
                     <button 
-                        onClick={() => { fetchData(); fetchLiztoIncome(); }} 
-                        disabled={isLoading || liztoLoading}
+                        onClick={async () => {
+                            if (emailStatus?.gmail?.connected || emailStatus?.outlook?.connected) {
+                                await handleSyncEmails();
+                            } else {
+                                fetchData();
+                            }
+                            fetchLiztoIncome();
+                        }} 
+                        disabled={isLoading || liztoLoading || emailSyncing}
                         style={{ padding: '6px', borderRadius: '6px', border: 'none', backgroundColor: '#f1f5f9', color: '#64748b', cursor: 'pointer' }}
                     >
-                        <RefreshCw className={`w-4 h-4 ${(isLoading || liztoLoading) ? 'animate-spin' : ''}`} />
+                        <RefreshCw className={`w-4 h-4 ${(isLoading || liztoLoading || emailSyncing) ? 'animate-spin' : ''}`} />
                     </button>
                 </div>
             </div>
