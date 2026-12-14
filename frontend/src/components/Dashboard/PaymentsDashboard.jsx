@@ -21,6 +21,9 @@ const PaymentsDashboard = ({ isMobile }) => {
     const [customEndDate, setCustomEndDate] = useState('');
     const [statusFilter, setStatusFilter] = useState(''); // '', 'pending', 'verified', 'rejected'
     const [directionFilter, setDirectionFilter] = useState(''); // '', 'incoming', 'outgoing'
+    const [liztoIncome, setLiztoIncome] = useState(null);
+    const [liztoLoading, setLiztoLoading] = useState(false);
+    const [liztoError, setLiztoError] = useState('');
 
     // Calculate effective dates based on range type
     const dates = useMemo(() => {
@@ -52,7 +55,34 @@ const PaymentsDashboard = ({ isMobile }) => {
             return;
         }
         fetchData();
+        fetchLiztoIncome();
     }, [dates, page, statusFilter, directionFilter]);
+
+    const fetchLiztoIncome = async () => {
+        if (!dates.start || !dates.end) return;
+        setLiztoLoading(true);
+        setLiztoError('');
+        try {
+            const q = new URLSearchParams({
+                from: dates.start,
+                to: dates.end,
+                only_positive: 'true'
+            });
+            const res = await apiFetch(`/api/lizto/reports/cash-register-income?${q.toString()}`);
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                setLiztoIncome(null);
+                setLiztoError(json?.needs_credentials ? 'Conecta tu cuenta en Reportes Lizto para ver aquí los ingresos por cuenta.' : (json?.error || 'No se pudo consultar Lizto.'));
+                return;
+            }
+            setLiztoIncome(json);
+        } catch (err) {
+            setLiztoIncome(null);
+            setLiztoError('No se pudo consultar Lizto.');
+        } finally {
+            setLiztoLoading(false);
+        }
+    };
 
     const fetchData = async () => {
         setIsLoading(true);
@@ -202,11 +232,11 @@ const PaymentsDashboard = ({ isMobile }) => {
                     )}
 
                     <button 
-                        onClick={fetchData} 
-                        disabled={isLoading}
+                        onClick={() => { fetchData(); fetchLiztoIncome(); }} 
+                        disabled={isLoading || liztoLoading}
                         style={{ padding: '6px', borderRadius: '6px', border: 'none', backgroundColor: '#f1f5f9', color: '#64748b', cursor: 'pointer' }}
                     >
-                        <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+                        <RefreshCw className={`w-4 h-4 ${(isLoading || liztoLoading) ? 'animate-spin' : ''}`} />
                     </button>
                 </div>
             </div>
@@ -244,6 +274,94 @@ const PaymentsDashboard = ({ isMobile }) => {
                     icon={<Clock className="w-6 h-6 text-orange-600" />}
                     color="orange"
                 />
+            </div>
+
+            {/* Ingresos registrados en Lizto (cuentas > 0) */}
+            <div style={{
+                backgroundColor: 'white',
+                borderRadius: '14px',
+                border: '1px solid #e2e8f0',
+                padding: '14px 18px',
+                boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px'
+            }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#1e293b' }}>
+                            Ingresos registrados en Lizto
+                        </span>
+                        {liztoIncome?.location_name && (
+                            <span style={{
+                                fontSize: '0.75rem',
+                                fontWeight: 600,
+                                padding: '2px 8px',
+                                borderRadius: '999px',
+                                backgroundColor: '#eef2ff',
+                                color: '#4f46e5'
+                            }}>
+                                {liztoIncome.location_name}
+                            </span>
+                        )}
+                    </div>
+                    {liztoIncome && (
+                        <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#059669' }}>
+                            Total Lizto: ${Number(liztoIncome.total_income || 0).toLocaleString('es-CO')}
+                        </span>
+                    )}
+                </div>
+
+                {liztoLoading ? (
+                    <div style={{ fontSize: '0.825rem', color: '#64748b' }}>
+                        Consultando cuentas en Lizto...
+                    </div>
+                ) : liztoError ? (
+                    <div style={{ fontSize: '0.825rem', color: '#64748b' }}>
+                        {liztoError}
+                    </div>
+                ) : liztoIncome?.accounts?.length > 0 ? (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                        {liztoIncome.accounts.map((acc) => {
+                            const isBancolombia = /bancolombia/i.test(acc.name || '');
+                            const isEfectivo = /efectivo|cash/i.test(acc.name || '');
+                            const isAddi = /addi/i.test(acc.name || '');
+                            const pillColors = isBancolombia
+                                ? { bg: '#fefce8', border: '#fde047', text: '#854d0e' }
+                                : isEfectivo
+                                    ? { bg: '#f0fdf4', border: '#86efac', text: '#166534' }
+                                    : isAddi
+                                        ? { bg: '#eff6ff', border: '#93c5fd', text: '#1e40af' }
+                                        : { bg: '#f8fafc', border: '#cbd5e1', text: '#334155' };
+                            return (
+                                <div
+                                    key={acc.id || acc.name}
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '8px',
+                                        padding: '7px 14px',
+                                        borderRadius: '999px',
+                                        backgroundColor: pillColors.bg,
+                                        border: `1px solid ${pillColors.border}`,
+                                        color: pillColors.text,
+                                        fontSize: '0.85rem',
+                                        fontWeight: 600
+                                    }}
+                                >
+                                    <span>{acc.name}:</span>
+                                    <strong style={{ fontWeight: 800 }}>
+                                        ${Number(acc.total || 0).toLocaleString('es-CO')}
+                                    </strong>
+                                </div>
+                            );
+                        })}
+                    </div>
+                ) : (
+                    <div style={{ fontSize: '0.825rem', color: '#64748b' }}>
+                        Sin ingresos mayores a $0 en Lizto para este rango.
+                    </div>
+                )}
             </div>
 
             {/* Table Section */}

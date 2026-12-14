@@ -551,4 +551,32 @@ router.post('/vouchers/deposit', async (req, res) => {
     }
 });
 
+// GET /api/lizto/reports/cash-register-income
+router.get('/reports/cash-register-income', async (req, res) => {
+    const scope = getScopeKey(req);
+    try {
+        const result = await callMicroWithAutoRelogin(scope, {
+            method: 'get',
+            url: `${LIZTO_SERVICE_URL}/api/reports/cash-register-income`,
+            params: {
+                date: req.query.date,
+                from: req.query.from,
+                to: req.query.to,
+                location_id: req.query.location_id,
+                only_positive: req.query.only_positive ?? 'true'
+            },
+            timeout: 45000
+        });
+        if (result.missingCredentials) {
+            return res.status(422).json({
+                error: 'Conecta tu cuenta de Lizto en Reportes Lizto para ver ingresos de caja.',
+                needs_credentials: true
+            });
+        }
+        return res.json(result.resp.data);
+    } catch (err) {
+        return handleAxiosError(res, err);
+    }
+});
+
 module.exports = router;
