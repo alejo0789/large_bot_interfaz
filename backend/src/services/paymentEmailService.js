@@ -364,6 +364,55 @@ function stripHtml(html) {
         .trim();
 }
 
+const BANK_PATTERNS = [
+    [/bancolombia/i, 'Bancolombia'],
+    [/davivienda/i, 'Davivienda'],
+    [/bbva/i, 'BBVA'],
+    [/bogota|bogotá/i, 'Banco de Bogotá'],
+    [/nequi/i, 'Nequi'],
+    [/daviplata/i, 'Daviplata'],
+    [/occidente/i, 'Banco de Occidente']
+];
+
+function detectBank(from, subject, fullText) {
+    const headerText = `${from || ''} ${subject || ''}`;
+    for (const [re, name] of BANK_PATTERNS) {
+        if (re.test(headerText)) return name;
+    }
+    for (const [re, name] of BANK_PATTERNS) {
+        if (re.test(fullText || '')) return name;
+    }
+    return 'Bancolombia';
+}
+
+const PAYER_PATTERNS = [
+    /\bde\s+(.+?)\s+(?:a|en|hacia|para)\s+(?:tu|su|la|mi)s?\s+cuentas?\b/i,
+    /\bde\s+(.+?)\s+(?:a|en)\s+cuentas?\b/i,
+    /\b(?:transferencia|pago|consignaci[óo]n|giro)\s+de\s+(.+?)(?=\s*[,.;]|\s+el\s|\s+por\s|\s+a\s+las\s|$)/i
+];
+
+function isValidPayerName(s) {
+    if (!s) return false;
+    const clean = s.trim();
+    return clean.length >= 3
+        && clean.length <= 60
+        && !/[$\d]/.test(clean)
+        && !/^(la|el|los|las|un|una)\b/i.test(clean)
+        && !/nuestros\s+agentes/i.test(clean);
+}
+
+function extractPayerName(text) {
+    const src = String(text || '');
+    for (const re of PAYER_PATTERNS) {
+        const m = src.match(re);
+        if (m && m[1]) {
+            const name = m[1].replace(/\s+/g, ' ').trim();
+            if (isValidPayerName(name)) return name;
+        }
+    }
+    return 'Desconocido';
+}
+
 function parseBankEmail({ messageId, subject = '', from = '', bodyText = '', receivedAt = null }) {
     const cleanBody = stripHtml(bodyText);
     const fullText = `${subject}\n${cleanBody}`;
@@ -388,21 +437,11 @@ function parseBankEmail({ messageId, subject = '', from = '', bodyText = '', rec
 
     if (!amount) return null;
 
-    // Infer bank
-    const lower = `${from} ${fullText}`.toLowerCase();
-    let bank = 'Banco';
-    if (lower.includes('bancolombia')) bank = 'Bancolombia';
-    else if (lower.includes('nequi')) bank = 'Nequi';
-    else if (lower.includes('davivienda') || lower.includes('daviplata')) bank = 'Davivienda';
-    else if (lower.includes('bbva')) bank = 'BBVA';
-    else if (lower.includes('bogota')) bank = 'Banco de Bogotá';
-
-    // Extract payer name ("de MARIA LOPEZ", "origen ...", etc.)
-    let payerName = null;
-    const payerMatch = fullText.match(/(?:de|desde|remitente|cliente|por parte de)\s+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ\s]{3,40}?)(?:\s+(?:por|a tu|el|desde la|con|\d|$))/i);
-    if (payerMatch && payerMatch[1]) {
-        payerName = payerMatch[1].trim();
-    }
+    // Infer bank & payer name
+    const bank = detectBank(from, subject, fullText);
+    const payerName = extractPayerName(cleanBody) !== 'Desconocido'
+        ? extractPayerName(cleanBody)
+        : extractPayerName(fullText);
 
     // Extract reference / approval code
     let reference = null;
@@ -538,6 +577,13 @@ async function upsertPaymentRecord(dbPool, parsed) {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending')
          ON CONFLICT (reference, payment_date) WHERE reference IS NOT NULL DO UPDATE
             SET updated_at = NOW(),
+                payer_name = CASE
+                    WHEN payments.payer_name IS NULL
+                      OR payments.payer_name = 'Desconocido'
+                      OR payments.payer_name ILIKE '%nuestros agentes%'
+                    THEN EXCLUDED.payer_name
+                    ELSE payments.payer_name
+                END,
                 status = CASE WHEN payments.status = 'pending' THEN 'pending' ELSE payments.status END
          RETURNING id, created_at, updated_at`,
         [
