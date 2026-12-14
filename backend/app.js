@@ -26,6 +26,7 @@ const { testConnection } = require('./src/config/database');
 // Jobs
 const { startTimeTrackerJob } = require('./src/jobs/timeTrackerJob');
 const { startPaymentEmailJob } = require('./src/jobs/paymentEmailJob');
+const { startPaymentDailyReportJob } = require('./src/jobs/paymentDailyReportJob');
 
 // Middleware
 const { errorHandler } = require('./src/middleware/errorHandler');
@@ -264,6 +265,7 @@ const startServer = async () => {
     // Start background jobs
     startTimeTrackerJob();
     startPaymentEmailJob();
+    startPaymentDailyReportJob();
 
     // Start listening
     server.listen(config.port, () => {

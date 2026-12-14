@@ -579,4 +579,7 @@ router.get('/reports/cash-register-income', async (req, res) => {
     }
 });
 
+router.callMicroWithAutoRelogin = callMicroWithAutoRelogin;
+router.getScopeKey = getScopeKey;
+
 module.exports = router;

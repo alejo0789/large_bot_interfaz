@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const { dbManager } = require('../config/database');
 const { tenantContext } = require('../utils/tenantContext');
 const svc = require('../services/paymentEmailService');
+const dailyReportSvc = require('../services/paymentDailyReportService');
 
 const publicRouter = express.Router();
 const protectedRouter = express.Router();
@@ -279,6 +280,64 @@ protectedRouter.post('/sync', async (req, res) => {
         }
         const result = await svc.syncTenantMailbox(tenantSlug, dbPool);
         return res.json({ ok: true, ...result });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+protectedRouter.get('/daily-report', async (req, res) => {
+    try {
+        const tenantSlug = getTenantSlug(req);
+        const config = await dailyReportSvc.getConfig(tenantSlug);
+        return res.json({ config });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+protectedRouter.put('/daily-report', async (req, res) => {
+    try {
+        const tenantSlug = getTenantSlug(req);
+        const userId = req.user?.id !== undefined && req.user?.id !== null
+            ? String(req.user.id)
+            : (req.user?.username || null);
+        const config = await dailyReportSvc.upsertConfig(tenantSlug, req.body || {}, userId);
+        return res.json({ ok: true, config });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+protectedRouter.post('/daily-report/create-template', async (req, res) => {
+    try {
+        const tenant = tenantContext.getStore()?.tenant || req.tenant;
+        if (!tenant) {
+            return res.status(400).json({ error: 'Sede no resuelta.' });
+        }
+        const result = await dailyReportSvc.ensureDailyReportMetaTemplate(tenant);
+        return res.json({ ok: true, ...result });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+protectedRouter.post('/daily-report/test', async (req, res) => {
+    try {
+        const tenant = tenantContext.getStore()?.tenant || req.tenant;
+        if (!tenant) {
+            return res.status(400).json({ error: 'Sede no resuelta.' });
+        }
+        const userId = req.user?.id !== undefined && req.user?.id !== null
+            ? String(req.user.id)
+            : (req.user?.username || null);
+        const saved = await dailyReportSvc.getConfig(tenant.slug);
+        const testConfig = {
+            ...saved,
+            ...(req.body || {}),
+            lizto_user_id: userId || saved.lizto_user_id
+        };
+        const summary = await dailyReportSvc.sendDailyReportForTenant(tenant, testConfig, { isTest: true });
+        return res.json({ ok: true, summary });
     } catch (err) {
         return res.status(500).json({ error: err.message });
     }

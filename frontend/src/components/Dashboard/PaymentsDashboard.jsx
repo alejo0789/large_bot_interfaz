@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
     CircleDollarSign, Clock, Filter, RefreshCw, ChevronLeft, ChevronRight,
-    ArrowDownLeft, ArrowUpRight, WalletCards, Mail, Unlink
+    ArrowDownLeft, ArrowUpRight, WalletCards, Mail, Unlink, Send, CalendarClock
 } from 'lucide-react';
 import apiFetch from '../../utils/api';
 import { useTenant } from '../../hooks/useTenant';
@@ -49,6 +49,22 @@ const PaymentsDashboard = ({ isMobile }) => {
     const [emailStatus, setEmailStatus] = useState(null);
     const [emailSyncing, setEmailSyncing] = useState(false);
     const [emailNotice, setEmailNotice] = useState('');
+    const [dailyReportOpen, setDailyReportOpen] = useState(false);
+    const [dailyReportConfig, setDailyReportConfig] = useState({
+        enabled: false,
+        send_time: '21:00',
+        recipient_phone: '',
+        lizto_location_id: '',
+        template_name: '',
+        template_language: 'es',
+        last_sent_at: null,
+        last_error: null
+    });
+    const [dailyReportTemplates, setDailyReportTemplates] = useState([]);
+    const [dailyReportSaving, setDailyReportSaving] = useState(false);
+    const [dailyReportTesting, setDailyReportTesting] = useState(false);
+    const [dailyReportCreatingTpl, setDailyReportCreatingTpl] = useState(false);
+    const [dailyReportNotice, setDailyReportNotice] = useState('');
 
     // Calculate effective dates based on range type
     const dates = useMemo(() => {
@@ -169,6 +185,106 @@ const PaymentsDashboard = ({ isMobile }) => {
         })();
         return () => { cancelled = true; };
     }, [currentTenant]);
+
+    const fetchDailyReportConfig = async () => {
+        try {
+            const res = await apiFetch('/api/payment-email/daily-report');
+            if (res.ok) {
+                const json = await res.json();
+                if (json.config) {
+                    setDailyReportConfig((prev) => ({ ...prev, ...json.config }));
+                }
+            }
+        } catch (_) {}
+    };
+
+    const fetchDailyReportTemplates = async () => {
+        try {
+            const res = await apiFetch('/api/wa-templates');
+            if (res.ok) {
+                const json = await res.json();
+                const list = Array.isArray(json.templates) ? json.templates : (Array.isArray(json.data) ? json.data : []);
+                setDailyReportTemplates(list.filter((t) => !t.status || t.status === 'APPROVED'));
+            }
+        } catch (_) {}
+    };
+
+    useEffect(() => {
+        fetchDailyReportConfig();
+        fetchDailyReportTemplates();
+    }, [currentTenant]);
+
+    const handleSaveDailyReport = async () => {
+        setDailyReportSaving(true);
+        setDailyReportNotice('');
+        try {
+            const payload = {
+                ...dailyReportConfig,
+                lizto_location_id: dailyReportConfig.lizto_location_id || liztoLocationId || ''
+            };
+            const res = await apiFetch('/api/payment-email/daily-report', {
+                method: 'PUT',
+                body: JSON.stringify(payload)
+            });
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || 'No se pudo guardar');
+            if (json.config) setDailyReportConfig((prev) => ({ ...prev, ...json.config }));
+            setDailyReportNotice('Programación guardada.');
+        } catch (err) {
+            setDailyReportNotice(`Error: ${err.message}`);
+        } finally {
+            setDailyReportSaving(false);
+        }
+    };
+
+    const handleCreateDailyReportTemplate = async () => {
+        setDailyReportCreatingTpl(true);
+        setDailyReportNotice('');
+        try {
+            const res = await apiFetch('/api/payment-email/daily-report/create-template', {
+                method: 'POST'
+            });
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || 'No se pudo crear la plantilla en Meta');
+            setDailyReportConfig((prev) => ({
+                ...prev,
+                template_name: json.name,
+                template_language: json.language || 'es'
+            }));
+            await fetchDailyReportTemplates();
+            setDailyReportNotice(
+                json.created
+                    ? `Plantilla "${json.name}" creada en Meta (estado: ${json.status}).`
+                    : `Plantilla "${json.name}" ya existía en Meta (estado: ${json.status}) y quedó seleccionada.`
+            );
+        } catch (err) {
+            setDailyReportNotice(`Error: ${err.message}`);
+        } finally {
+            setDailyReportCreatingTpl(false);
+        }
+    };
+
+    const handleTestDailyReport = async () => {
+        setDailyReportTesting(true);
+        setDailyReportNotice('');
+        try {
+            const payload = {
+                ...dailyReportConfig,
+                lizto_location_id: dailyReportConfig.lizto_location_id || liztoLocationId || ''
+            };
+            const res = await apiFetch('/api/payment-email/daily-report/test', {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || 'No se pudo enviar la prueba');
+            setDailyReportNotice('Resumen de prueba enviado por WhatsApp.');
+        } catch (err) {
+            setDailyReportNotice(`Error: ${err.message}`);
+        } finally {
+            setDailyReportTesting(false);
+        }
+    };
 
     useEffect(() => {
         // Only fetch if we have valid dates
@@ -462,8 +578,189 @@ const PaymentsDashboard = ({ isMobile }) => {
                             {emailSyncing ? 'Sincronizando...' : 'Sincronizar correos'}
                         </button>
                     )}
+                    <button
+                        onClick={() => setDailyReportOpen((v) => !v)}
+                        style={{
+                            padding: '6px 12px',
+                            borderRadius: '8px',
+                            border: `1px solid ${dailyReportConfig.enabled ? '#86efac' : '#cbd5e1'}`,
+                            backgroundColor: dailyReportConfig.enabled ? '#f0fdf4' : 'white',
+                            color: dailyReportConfig.enabled ? '#166534' : '#334155',
+                            fontSize: '0.8rem',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px'
+                        }}
+                    >
+                        <CalendarClock className="w-3.5 h-3.5" />
+                        {dailyReportConfig.enabled
+                            ? `Resumen WA (${dailyReportConfig.send_time || '21:00'})`
+                            : 'Programar resumen WA'}
+                    </button>
                 </div>
             </div>
+
+            {dailyReportOpen && (
+                <div style={{
+                    backgroundColor: 'white',
+                    borderRadius: '12px',
+                    border: '1px solid #e2e8f0',
+                    padding: '14px 16px',
+                    boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '12px'
+                }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <CalendarClock className="w-4 h-4 text-emerald-600" />
+                            <span style={{ fontSize: '0.875rem', fontWeight: 700, color: '#1e293b' }}>
+                                Programar resumen diario por WhatsApp (hora Colombia)
+                            </span>
+                        </div>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(dailyReportConfig.enabled)}
+                                onChange={(e) => setDailyReportConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
+                            />
+                            Envío automático activo
+                        </label>
+                    </div>
+
+                    <div style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                        gap: '10px',
+                        alignItems: 'end'
+                    }}>
+                        <div>
+                            <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#64748b', marginBottom: '4px' }}>
+                                Hora de envío (Colombia)
+                            </label>
+                            <input
+                                type="time"
+                                value={dailyReportConfig.send_time || '21:00'}
+                                onChange={(e) => setDailyReportConfig((prev) => ({ ...prev, send_time: e.target.value }))}
+                                style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.84rem' }}
+                            />
+                        </div>
+
+                        <div>
+                            <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#64748b', marginBottom: '4px' }}>
+                                WhatsApp destino
+                            </label>
+                            <input
+                                type="text"
+                                placeholder="573001234567"
+                                value={dailyReportConfig.recipient_phone || ''}
+                                onChange={(e) => setDailyReportConfig((prev) => ({ ...prev, recipient_phone: e.target.value }))}
+                                style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.84rem' }}
+                            />
+                        </div>
+
+                        <div>
+                            <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#64748b', marginBottom: '4px' }}>
+                                Plantilla Meta (opcional, si no ha escrito en 24h)
+                            </label>
+                            <select
+                                value={dailyReportConfig.template_name || ''}
+                                onChange={(e) => {
+                                    const name = e.target.value;
+                                    const tpl = dailyReportTemplates.find((t) => t.name === name);
+                                    setDailyReportConfig((prev) => ({
+                                        ...prev,
+                                        template_name: name,
+                                        template_language: tpl?.language || prev.template_language || 'es'
+                                    }));
+                                }}
+                                style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.84rem', backgroundColor: 'white' }}
+                            >
+                                <option value="">Texto libre (ventana 24h)</option>
+                                {dailyReportTemplates.map((tpl) => (
+                                    <option key={`${tpl.name}_${tpl.language || 'es'}`} value={tpl.name}>
+                                        {tpl.name} ({tpl.language || 'es'})
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                            <button
+                                onClick={handleCreateDailyReportTemplate}
+                                disabled={dailyReportCreatingTpl}
+                                title="Crea automáticamente la plantilla resumen_diario_ingresos en Meta con el token de esta sede"
+                                style={{
+                                    padding: '8px 12px',
+                                    borderRadius: '8px',
+                                    border: '1px solid #c7d2fe',
+                                    backgroundColor: '#eef2ff',
+                                    color: '#3730a3',
+                                    fontSize: '0.82rem',
+                                    fontWeight: 600,
+                                    cursor: dailyReportCreatingTpl ? 'not-allowed' : 'pointer'
+                                }}
+                            >
+                                {dailyReportCreatingTpl ? 'Creando...' : 'Crear plantilla Meta'}
+                            </button>
+                            <button
+                                onClick={handleSaveDailyReport}
+                                disabled={dailyReportSaving}
+                                style={{
+                                    padding: '8px 14px',
+                                    borderRadius: '8px',
+                                    border: 'none',
+                                    backgroundColor: '#10b981',
+                                    color: 'white',
+                                    fontSize: '0.82rem',
+                                    fontWeight: 600,
+                                    cursor: dailyReportSaving ? 'not-allowed' : 'pointer'
+                                }}
+                            >
+                                {dailyReportSaving ? 'Guardando...' : 'Guardar'}
+                            </button>
+                            <button
+                                onClick={handleTestDailyReport}
+                                disabled={dailyReportTesting || !dailyReportConfig.recipient_phone}
+                                style={{
+                                    padding: '8px 12px',
+                                    borderRadius: '8px',
+                                    border: '1px solid #cbd5e1',
+                                    backgroundColor: 'white',
+                                    color: '#1e293b',
+                                    fontSize: '0.82rem',
+                                    fontWeight: 600,
+                                    cursor: (dailyReportTesting || !dailyReportConfig.recipient_phone) ? 'not-allowed' : 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '6px'
+                                }}
+                            >
+                                <Send className="w-3.5 h-3.5" />
+                                {dailyReportTesting ? 'Enviando...' : 'Enviar prueba'}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '8px', fontSize: '0.75rem', color: '#64748b' }}>
+                        <span>
+                            Si usas plantilla Meta, puedes crearla con 1 variable (<code>{'{{1}}'}</code> resumen completo) o 5 variables (<code>{'{{1}}'}</code> sede/fecha, <code>{'{{2}}'}</code> Bancolombia Lizto, <code>{'{{3}}'}</code> Bancolombia Real, <code>{'{{4}}'}</code> Otros medios Lizto, <code>{'{{5}}'}</code> Total Lizto). Si no hay correo conectado o saldo en banco, solo envía lo de Lizto.
+                        </span>
+                        {dailyReportNotice && (
+                            <span style={{ fontWeight: 600, color: dailyReportNotice.startsWith('Error') ? '#dc2626' : '#059669' }}>
+                                {dailyReportNotice}
+                            </span>
+                        )}
+                        {dailyReportConfig.last_error && !dailyReportNotice && (
+                            <span style={{ fontWeight: 600, color: '#dc2626' }}>
+                                Último error: {dailyReportConfig.last_error}
+                            </span>
+                        )}
+                    </div>
+                </div>
+            )}
 
             {/* KPI Cards */}
             <div style={{
