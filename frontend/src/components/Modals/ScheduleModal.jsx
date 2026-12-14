@@ -360,6 +360,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
     const [stepResults, setStepResults] = useState(null);
     const [bookingSuccess, setBookingSuccess] = useState(false);
     const wasOpenRef = React.useRef(false);
+    const lastSearchedCedulaRef = React.useRef('');
 
     const searchCustomerInLizto = useCallback(async (query, locId) => {
         const q = String(query || '').trim();
@@ -457,7 +458,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         let horaText = '';
 
         if (initialData.messageText) {
-            const messageText = initialData.messageText;
+            const messageText = String(initialData.messageText).replace(/\*+/g, '');
             const extractValue = (pattern) => {
                 const match = messageText.match(pattern);
                 return match ? match[1].trim() : '';
@@ -527,6 +528,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         setMatchedCustomer(null);
         setCustomerCandidates([]);
         setCustomerLookupDone(false);
+        lastSearchedCedulaRef.current = String(cedula || '').trim();
 
         (async () => {
             try {
@@ -555,6 +557,20 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
             }
         })();
     }, [isOpen, initialData, loadLocationData, searchCustomerInLizto]);
+
+    useEffect(() => {
+        if (!isOpen || !liztoReady || !locationId) return;
+        const cleanCedula = String(formData.cedula || '').trim();
+        if (cleanCedula.length < 5) return;
+        if (cleanCedula === lastSearchedCedulaRef.current) return;
+
+        const timer = setTimeout(() => {
+            lastSearchedCedulaRef.current = cleanCedula;
+            searchCustomerInLizto(cleanCedula, locationId);
+        }, 550);
+
+        return () => clearTimeout(timer);
+    }, [isOpen, liztoReady, locationId, formData.cedula, searchCustomerInLizto]);
 
     const handleChange = (e) => {
         const { name, value, type, checked } = e.target;
