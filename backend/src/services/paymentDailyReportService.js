@@ -316,7 +316,7 @@ async function ensureDailyReportMetaTemplate(tenant) {
             components: [
                 {
                     type: 'BODY',
-                    text: 'Resumen diario de ingresos - {{1}}\n\nBancolombia (Lizto): {{2}}\nBancolombia Real (Correo): {{3}}\nOtros medios en Lizto: {{4}}\nTotal Lizto del día: {{5}}',
+                    text: 'Resumen diario de ingresos - {{1}}\n\nBancolombia (Lizto): {{2}}\nBancolombia Real (Correo): {{3}}\nOtros medios en Lizto: {{4}}\nTotal Lizto del día: {{5}}\n\nReporte automático generado por el CRM.',
                     example: {
                         body_text: [[
                             'Sede Cali (2026-12-14)',
