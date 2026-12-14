@@ -7,7 +7,7 @@ async function runPaymentEmailSync() {
     try {
         await ensureEmailAccountsTable();
         const { rows } = await dbManager.masterPool.query(`
-            SELECT a.tenant_slug, t.id as tenant_id, t.db_connection_string
+            SELECT a.tenant_slug, t.id as tenant_id, t.db_url
             FROM payment_email_accounts a
             JOIN tenants t ON t.slug = a.tenant_slug
             WHERE COALESCE(t.is_active, TRUE) = TRUE
@@ -17,7 +17,7 @@ async function runPaymentEmailSync() {
 
         for (const row of rows) {
             try {
-                const tenantPool = await dbManager.getPool(row.tenant_id, row.db_connection_string);
+                const tenantPool = await dbManager.getPool(row.tenant_id, row.db_url);
                 const result = await syncTenantMailbox(row.tenant_slug, tenantPool);
                 if (result.synced > 0 || result.errors?.length) {
                     console.log(`📧 [PaymentEmailJob] ${row.tenant_slug}: synced=${result.synced}, skipped=${result.skipped}`, result.errors || '');

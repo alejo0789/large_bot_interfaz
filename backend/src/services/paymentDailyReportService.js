@@ -170,7 +170,7 @@ async function fetchLiztoIncomeForTenant(tenantSlug, config, dateStr) {
 
 async function buildDailySummaryData(tenant, config) {
     const { dateStr } = getColombiaDateAndTime();
-    const tenantPool = await dbManager.getPool(tenant.id, tenant.db_connection_string);
+    const tenantPool = await dbManager.getPool(tenant.id, tenant.db_url || tenant.db_connection_string);
 
     // 1. Check if email is linked & sync before reporting (non-blocking if fails)
     let emailConnected = false;
@@ -423,7 +423,7 @@ async function sendDailyReportForTenant(tenant, config, { isTest = false } = {})
         throw new Error('No hay número de WhatsApp destino configurado.');
     }
 
-    const tenantPool = await dbManager.getPool(tenant.id, tenant.db_connection_string);
+    const tenantPool = await dbManager.getPool(tenant.id, tenant.db_url || tenant.db_connection_string);
     const summary = await buildDailySummaryData(tenant, config);
 
     let effectiveTemplateName = config?.template_name || '';

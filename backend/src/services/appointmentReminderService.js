@@ -400,7 +400,7 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
         };
     }
 
-    const tenantPool = await dbManager.getPool(tenant.id, tenant.db_connection_string);
+    const tenantPool = await dbManager.getPool(tenant.id, tenant.db_url || tenant.db_connection_string);
     const { rows: alreadyRows } = await dbManager.masterPool.query(
         `SELECT reservation_id FROM appointment_reminder_logs
          WHERE tenant_slug = $1 AND target_date = $2 AND status = 'sent'`,
@@ -540,7 +540,7 @@ async function handleIncomingConfirmation({ tenant, tenantPool, phone, messageTe
         [logRow.id]
     );
 
-    const db = tenantPool || await dbManager.getPool(tenant.id, tenant.db_connection_string);
+    const db = tenantPool || await dbManager.getPool(tenant.id, tenant.db_url || tenant.db_connection_string);
     const textBody = String(config.confirmation_message || '').trim();
     const imageUrl = String(config.confirmation_image_url || '').trim();
 

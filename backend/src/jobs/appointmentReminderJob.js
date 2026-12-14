@@ -13,7 +13,7 @@ async function runAppointmentReminders() {
         const { dateStr, hhmm } = getTodayColombiaDateAndTime();
 
         const { rows } = await dbManager.masterPool.query(
-            `SELECT c.*, t.id as tenant_id, t.slug, t.name, t.db_connection_string,
+            `SELECT c.*, t.id as tenant_id, t.slug, t.name, t.db_url,
                     t.whatsapp_provider, t.wa_phone_number_id, t.wa_access_token, t.wa_business_account_id
              FROM appointment_reminder_configs c
              JOIN tenants t ON t.slug = c.tenant_slug
@@ -32,7 +32,7 @@ async function runAppointmentReminders() {
                 id: row.tenant_id,
                 slug: row.slug,
                 name: row.name,
-                db_connection_string: row.db_connection_string,
+                db_url: row.db_url,
                 whatsapp_provider: row.whatsapp_provider,
                 wa_phone_number_id: row.wa_phone_number_id,
                 wa_access_token: row.wa_access_token,
