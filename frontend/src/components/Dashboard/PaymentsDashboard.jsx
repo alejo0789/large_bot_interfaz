@@ -274,6 +274,12 @@ const PaymentsDashboard = ({ isMobile }) => {
     const verifiedIncomingAmount = parseFloat(statsSource.verified_incoming_amount ?? statsSource.verified_amount ?? 0);
     const pendingCount = parseInt(statsSource.pending || 0, 10);
 
+    // Comparativo Lizto (Bancolombia) vs Ingreso real Bancolombia (correo)
+    const liztoBancolombiaAmount = (liztoIncome?.accounts || [])
+        .filter((acc) => /bancolombia/i.test(acc.name || ''))
+        .reduce((sum, acc) => sum + Number(acc.total || 0), 0);
+    const bancolombiaDiff = incomingAmount - liztoBancolombiaAmount;
+
     return (
         <div className="payments-dashboard" style={{
             padding: isMobile ? '16px' : '24px',
@@ -466,25 +472,25 @@ const PaymentsDashboard = ({ isMobile }) => {
                 gap: '20px'
             }}>
                 <KPICard
-                    title="Ingresos recibidos"
+                    title="Ingresos Bancolombia (reales)"
                     value={`$${incomingAmount.toLocaleString('es-CO')}`}
                     icon={<ArrowDownLeft className="w-6 h-6 text-emerald-600" />}
                     color="emerald"
                     subtitle={`Verificados: $${verifiedIncomingAmount.toLocaleString('es-CO')}`}
                 />
                 <KPICard
-                    title="Salidas realizadas"
+                    title="Salidas Bancolombia"
                     value={`$${outgoingAmount.toLocaleString('es-CO')}`}
                     icon={<ArrowUpRight className="w-6 h-6 text-rose-600" />}
                     color="rose"
                     subtitle={`Transacciones: ${parseInt(statsSource.outgoing_count || 0, 10)}`}
                 />
                 <KPICard
-                    title="Saldo neto"
+                    title="Saldo neto Bancolombia"
                     value={`$${balance.toLocaleString('es-CO')}`}
                     icon={<WalletCards className="w-6 h-6 text-blue-600" />}
                     color="blue"
-                    subtitle="Ingresos menos salidas"
+                    subtitle="Ingresos reales menos salidas"
                 />
                 <KPICard
                     title="Pendientes por Verificar"
@@ -600,6 +606,49 @@ const PaymentsDashboard = ({ isMobile }) => {
                 ) : (
                     <div style={{ fontSize: '0.825rem', color: '#64748b' }}>
                         Sin ingresos mayores a $0 en Lizto para este rango.
+                    </div>
+                )}
+
+                {liztoIncome && !liztoLoading && !liztoError && (
+                    <div style={{
+                        marginTop: '6px',
+                        paddingTop: '12px',
+                        borderTop: '1px dashed #e2e8f0',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '12px'
+                    }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '16px', fontSize: '0.84rem' }}>
+                            <span style={{ fontWeight: 700, color: '#334155' }}>
+                                Comparativo Bancolombia:
+                            </span>
+                            <span style={{ color: '#475569' }}>
+                                Lizto: <strong style={{ color: '#1e293b' }}>${liztoBancolombiaAmount.toLocaleString('es-CO')}</strong>
+                            </span>
+                            <span style={{ color: '#475569' }}>
+                                Real (correo): <strong style={{ color: '#059669' }}>${incomingAmount.toLocaleString('es-CO')}</strong>
+                            </span>
+                        </div>
+                        <span style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            padding: '5px 12px',
+                            borderRadius: '999px',
+                            fontSize: '0.82rem',
+                            fontWeight: 700,
+                            backgroundColor: Math.abs(bancolombiaDiff) < 1 ? '#dcfce7' : bancolombiaDiff > 0 ? '#dbeafe' : '#fee2e2',
+                            color: Math.abs(bancolombiaDiff) < 1 ? '#166534' : bancolombiaDiff > 0 ? '#1e40af' : '#991b1b',
+                            border: `1px solid ${Math.abs(bancolombiaDiff) < 1 ? '#86efac' : bancolombiaDiff > 0 ? '#93c5fd' : '#fca5a5'}`
+                        }}>
+                            {Math.abs(bancolombiaDiff) < 1
+                                ? 'Cuadrado ($0 diferencia)'
+                                : bancolombiaDiff > 0
+                                    ? `+$${bancolombiaDiff.toLocaleString('es-CO')} en banco vs Lizto`
+                                    : `-$${Math.abs(bancolombiaDiff).toLocaleString('es-CO')} faltante en banco vs Lizto`}
+                        </span>
                     </div>
                 )}
             </div>
