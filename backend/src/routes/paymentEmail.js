@@ -58,6 +58,22 @@ function getTenantSlug(req) {
     return req.tenant?.slug || req.headers['x-sede-slug'] || 'cali';
 }
 
+async function ensureTemplateForSlug(tenantSlug) {
+    try {
+        const { rows } = await dbManager.masterPool.query(
+            `SELECT id, slug, name, whatsapp_provider, wa_phone_number_id, wa_access_token, wa_business_account_id
+             FROM tenants WHERE slug = $1 LIMIT 1`,
+            [tenantSlug]
+        );
+        const tenant = rows[0];
+        if (tenant && tenant.whatsapp_provider === 'official' && tenant.wa_business_account_id && tenant.wa_access_token) {
+            await dailyReportSvc.ensureDailyReportMetaTemplate(tenant);
+        }
+    } catch (err) {
+        console.warn(`⚠️ [DailyReport] No se pudo auto-crear plantilla Meta al vincular correo (${tenantSlug}):`, err.message);
+    }
+}
+
 // ─── Public OAuth Callbacks (no JWT) ──────────────────────────────────────────
 
 publicRouter.get('/gmail/callback', async (req, res) => {
@@ -99,6 +115,7 @@ publicRouter.get('/gmail/callback', async (req, res) => {
                updated_at = NOW()`,
             [entry.tenantSlug, email, svc.encrypt(tokens.refresh_token)]
         );
+        await ensureTemplateForSlug(entry.tenantSlug);
         return closePopupHtml(res, {
             success: true,
             provider: 'gmail',
@@ -152,6 +169,7 @@ publicRouter.get('/outlook/callback', async (req, res) => {
                updated_at = NOW()`,
             [entry.tenantSlug, email, svc.encrypt(tokens.refresh_token)]
         );
+        await ensureTemplateForSlug(entry.tenantSlug);
         return closePopupHtml(res, {
             success: true,
             provider: 'outlook',

@@ -684,50 +684,7 @@ const PaymentsDashboard = ({ isMobile }) => {
                             />
                         </div>
 
-                        <div>
-                            <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#64748b', marginBottom: '4px' }}>
-                                Plantilla Meta (opcional, si no ha escrito en 24h)
-                            </label>
-                            <select
-                                value={dailyReportConfig.template_name || ''}
-                                onChange={(e) => {
-                                    const name = e.target.value;
-                                    const tpl = dailyReportTemplates.find((t) => t.name === name);
-                                    setDailyReportConfig((prev) => ({
-                                        ...prev,
-                                        template_name: name,
-                                        template_language: tpl?.language || prev.template_language || 'es'
-                                    }));
-                                }}
-                                style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.84rem', backgroundColor: 'white' }}
-                            >
-                                <option value="">Texto libre (ventana 24h)</option>
-                                {dailyReportTemplates.map((tpl) => (
-                                    <option key={`${tpl.name}_${tpl.language || 'es'}`} value={tpl.name}>
-                                        {tpl.name} ({tpl.language || 'es'})
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-
                         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                            <button
-                                onClick={handleCreateDailyReportTemplate}
-                                disabled={dailyReportCreatingTpl}
-                                title="Crea automáticamente la plantilla resumen_diario_ingresos en Meta con el token de esta sede"
-                                style={{
-                                    padding: '8px 12px',
-                                    borderRadius: '8px',
-                                    border: '1px solid #c7d2fe',
-                                    backgroundColor: '#eef2ff',
-                                    color: '#3730a3',
-                                    fontSize: '0.82rem',
-                                    fontWeight: 600,
-                                    cursor: dailyReportCreatingTpl ? 'not-allowed' : 'pointer'
-                                }}
-                            >
-                                {dailyReportCreatingTpl ? 'Creando...' : 'Crear plantilla Meta'}
-                            </button>
                             <button
                                 onClick={handleSaveDailyReport}
                                 disabled={dailyReportSaving}
@@ -769,7 +726,7 @@ const PaymentsDashboard = ({ isMobile }) => {
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '8px', fontSize: '0.75rem', color: '#64748b' }}>
                         <span>
-                            Si usas plantilla Meta, puedes crearla con 1 variable (<code>{'{{1}}'}</code> resumen completo) o 5 variables (<code>{'{{1}}'}</code> sede/fecha, <code>{'{{2}}'}</code> Bancolombia Lizto, <code>{'{{3}}'}</code> Bancolombia Real, <code>{'{{4}}'}</code> Otros medios Lizto, <code>{'{{5}}'}</code> Total Lizto). Si no hay correo conectado o saldo en banco, solo envía lo de Lizto.
+                            Usa automáticamente la plantilla Meta <code>resumen_diario_ingresos</code> (se crea al vincular el correo o al enviar). Si no hay correo conectado o saldo en banco, envía solo lo de Lizto.
                         </span>
                         {dailyReportNotice && (
                             <span style={{ fontWeight: 600, color: dailyReportNotice.startsWith('Error') ? '#dc2626' : '#059669' }}>

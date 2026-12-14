@@ -426,13 +426,21 @@ async function sendDailyReportForTenant(tenant, config, { isTest = false } = {})
     const tenantPool = await dbManager.getPool(tenant.id, tenant.db_connection_string);
     const summary = await buildDailySummaryData(tenant, config);
 
+    let effectiveTemplateName = config?.template_name || '';
+    let effectiveTemplateLang = config?.template_language || 'es';
+    if (tenant.whatsapp_provider === 'official' && !effectiveTemplateName) {
+        const ensured = await ensureDailyReportMetaTemplate(tenant);
+        effectiveTemplateName = ensured.name;
+        effectiveTemplateLang = ensured.language || 'es';
+    }
+
     await tenantContext.run({ tenant, db: tenantPool }, async () => {
-        if (config?.template_name && tenant.whatsapp_provider === 'official') {
+        if (tenant.whatsapp_provider === 'official' && effectiveTemplateName) {
             await sendMetaTemplate(
                 tenant,
                 cleanPhone,
-                config.template_name,
-                config.template_language || 'es',
+                effectiveTemplateName,
+                effectiveTemplateLang,
                 summary
             );
         } else {
