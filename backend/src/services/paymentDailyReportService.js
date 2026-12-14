@@ -131,13 +131,19 @@ async function resolveLiztoScope(tenantSlug, preferredUserId) {
             'SELECT user_id FROM lizto_credentials WHERE user_id = $1 AND tenant_slug = $2 LIMIT 1',
             [String(preferredUserId), tenantSlug]
         );
-        if (rows[0]) return `${rows[0].user_id}:${tenantSlug}`;
+        if (rows[0]) {
+            const uid = String(rows[0].user_id);
+            return { userId: uid, tenantSlug: String(tenantSlug), cacheKey: `${uid}:${tenantSlug}` };
+        }
     }
     const { rows } = await dbManager.masterPool.query(
         'SELECT user_id FROM lizto_credentials WHERE tenant_slug = $1 ORDER BY updated_at DESC LIMIT 1',
         [tenantSlug]
     );
-    if (rows[0]) return `${rows[0].user_id}:${tenantSlug}`;
+    if (rows[0]) {
+        const uid = String(rows[0].user_id);
+        return { userId: uid, tenantSlug: String(tenantSlug), cacheKey: `${uid}:${tenantSlug}` };
+    }
     return null;
 }
 
@@ -147,7 +153,7 @@ async function fetchLiztoIncomeForTenant(tenantSlug, config, dateStr) {
         return { accounts: [], total_income: 0, location_name: null, missingCredentials: true };
     }
     const LIZTO_SERVICE_URL = (process.env.LIZTO_SERVICE_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
-    const params = { date: dateStr, only_positive: 'true' };
+    const params = { from: dateStr, to: dateStr, only_positive: 'true' };
     if (config?.lizto_location_id) params.location_id = config.lizto_location_id;
 
     const result = await liztoRouter.callMicroWithAutoRelogin(scope, {
@@ -182,9 +188,9 @@ async function buildDailySummaryData(tenant, config) {
     let realBancolombia = 0;
     try {
         const { rows } = await tenantPool.query(
-            `SELECT COALESCE(SUM(CASE WHEN direction = 'incoming' THEN amount ELSE 0 END), 0) AS incoming_amount
+            `SELECT COALESCE(SUM(CASE WHEN COALESCE(direction, 'incoming') = 'incoming' THEN amount ELSE 0 END), 0) AS incoming_amount
              FROM payments
-             WHERE (payment_date AT TIME ZONE 'America/Bogota')::date = $1::date`,
+             WHERE (payment_date AT TIME ZONE 'UTC' AT TIME ZONE 'America/Bogota')::date = $1::date`,
             [dateStr]
         );
         realBancolombia = Number(rows[0]?.incoming_amount || 0);
