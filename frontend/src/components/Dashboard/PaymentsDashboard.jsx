@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
     CircleDollarSign, Clock, Filter, RefreshCw, ChevronLeft, ChevronRight,
-    ArrowDownLeft, ArrowUpRight, WalletCards
+    ArrowDownLeft, ArrowUpRight, WalletCards, Mail, Unlink
 } from 'lucide-react';
 import apiFetch from '../../utils/api';
 import { useTenant } from '../../hooks/useTenant';
@@ -46,6 +46,9 @@ const PaymentsDashboard = ({ isMobile }) => {
     const [liztoError, setLiztoError] = useState('');
     const [liztoLocations, setLiztoLocations] = useState([]);
     const [liztoLocationId, setLiztoLocationId] = useState('');
+    const [emailStatus, setEmailStatus] = useState(null);
+    const [emailSyncing, setEmailSyncing] = useState(false);
+    const [emailNotice, setEmailNotice] = useState('');
 
     // Calculate effective dates based on range type
     const dates = useMemo(() => {
@@ -71,6 +74,77 @@ const PaymentsDashboard = ({ isMobile }) => {
         return { start, end };
     }, [dateRangeType, customStartDate, customEndDate]);
 
+    const fetchEmailStatus = async () => {
+        try {
+            const res = await apiFetch('/api/payment-email/status');
+            if (res.ok) {
+                const json = await res.json();
+                setEmailStatus(json);
+            }
+        } catch (_) {}
+    };
+
+    useEffect(() => {
+        fetchEmailStatus();
+    }, [currentTenant]);
+
+    useEffect(() => {
+        const onPopupMessage = (event) => {
+            const data = event?.data;
+            if (!data || !['gmail_oauth_complete', 'outlook_oauth_complete'].includes(data.type)) return;
+            if (data.success) {
+                setEmailNotice(data.message || 'Correo vinculado correctamente.');
+                fetchEmailStatus();
+                handleSyncEmails();
+            } else if (data.message) {
+                setEmailNotice(data.message);
+            }
+        };
+        window.addEventListener('message', onPopupMessage);
+        return () => window.removeEventListener('message', onPopupMessage);
+    }, []);
+
+    const handleConnectEmail = async (provider) => {
+        setEmailNotice('');
+        try {
+            const res = await apiFetch(`/api/payment-email/${provider}/authorize`);
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || !json.url) {
+                setEmailNotice(json.error || `No se pudo iniciar la conexión con ${provider}.`);
+                return;
+            }
+            window.open(json.url, `${provider}_oauth`, 'width=520,height=640,noopener=no');
+        } catch (err) {
+            setEmailNotice(err.message);
+        }
+    };
+
+    const handleDisconnectEmail = async (provider) => {
+        if (!window.confirm(`¿Desconectar ${provider === 'gmail' ? 'Gmail' : 'Outlook'} de esta sede?`)) return;
+        await apiFetch(`/api/payment-email/${provider}/disconnect`, { method: 'POST' });
+        fetchEmailStatus();
+    };
+
+    const handleSyncEmails = async () => {
+        setEmailSyncing(true);
+        setEmailNotice('');
+        try {
+            const res = await apiFetch('/api/payment-email/sync', { method: 'POST' });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                setEmailNotice(json.error || 'Error sincronizando correos.');
+                return;
+            }
+            const errTxt = json.errors?.length ? ` (${json.errors.join('; ')})` : '';
+            setEmailNotice(`Sincronización completa: ${json.synced || 0} nuevos movimientos${errTxt}.`);
+            fetchEmailStatus();
+            fetchData();
+        } catch (err) {
+            setEmailNotice(err.message);
+        } finally {
+            setEmailSyncing(false);
+        }
+    };
     useEffect(() => {
         let cancelled = false;
         (async () => {
@@ -293,6 +367,95 @@ const PaymentsDashboard = ({ isMobile }) => {
                     >
                         <RefreshCw className={`w-4 h-4 ${(isLoading || liztoLoading) ? 'animate-spin' : ''}`} />
                     </button>
+                </div>
+            </div>
+
+            {/* Correo verificador de pagos por sede */}
+            <div style={{
+                backgroundColor: 'white',
+                borderRadius: '14px',
+                border: '1px solid #e2e8f0',
+                padding: '12px 16px',
+                boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px'
+            }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <Mail className="w-5 h-5 text-emerald-600" />
+                    <span style={{ fontSize: '0.875rem', fontWeight: 700, color: '#1e293b' }}>
+                        Correo verificador ({currentTenant?.name || 'Sede'})
+                    </span>
+                    {emailStatus?.gmail?.connected && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '3px 10px', borderRadius: '999px', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', fontSize: '0.78rem', fontWeight: 600 }}>
+                            Gmail: {emailStatus.gmail.email}
+                            <button
+                                onClick={() => handleDisconnectEmail('gmail')}
+                                title="Desconectar Gmail"
+                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#dc2626', display: 'inline-flex', padding: 0 }}
+                            >
+                                <Unlink size={13} />
+                            </button>
+                        </span>
+                    )}
+                    {emailStatus?.outlook?.connected && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '3px 10px', borderRadius: '999px', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af', fontSize: '0.78rem', fontWeight: 600 }}>
+                            Outlook: {emailStatus.outlook.email}
+                            <button
+                                onClick={() => handleDisconnectEmail('outlook')}
+                                title="Desconectar Outlook"
+                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#dc2626', display: 'inline-flex', padding: 0 }}
+                            >
+                                <Unlink size={13} />
+                            </button>
+                        </span>
+                    )}
+                    {emailNotice && (
+                        <span style={{ fontSize: '0.78rem', color: '#475569' }}>{emailNotice}</span>
+                    )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    {!emailStatus?.gmail?.connected && (
+                        <button
+                            onClick={() => handleConnectEmail('gmail')}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: 'white', color: '#1e293b', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}
+                        >
+                            Conectar Gmail
+                        </button>
+                    )}
+                    {!emailStatus?.outlook?.connected && emailStatus?.microsoft_configured && (
+                        <button
+                            onClick={() => handleConnectEmail('outlook')}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: 'white', color: '#1e293b', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}
+                        >
+                            Conectar Outlook
+                        </button>
+                    )}
+                    {(emailStatus?.gmail?.connected || emailStatus?.outlook?.connected) && (
+                        <button
+                            onClick={handleSyncEmails}
+                            disabled={emailSyncing}
+                            style={{
+                                padding: '6px 12px',
+                                borderRadius: '8px',
+                                border: 'none',
+                                backgroundColor: '#10b981',
+                                color: 'white',
+                                fontSize: '0.8rem',
+                                fontWeight: 600,
+                                cursor: emailSyncing ? 'not-allowed' : 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px'
+                            }}
+                        >
+                            <RefreshCw className={`w-3.5 h-3.5 ${emailSyncing ? 'animate-spin' : ''}`} />
+                            {emailSyncing ? 'Sincronizando...' : 'Sincronizar correos'}
+                        </button>
+                    )}
                 </div>
             </div>
 

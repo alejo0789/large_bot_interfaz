@@ -25,6 +25,7 @@ const { testConnection } = require('./src/config/database');
 
 // Jobs
 const { startTimeTrackerJob } = require('./src/jobs/timeTrackerJob');
+const { startPaymentEmailJob } = require('./src/jobs/paymentEmailJob');
 
 // Middleware
 const { errorHandler } = require('./src/middleware/errorHandler');
@@ -116,6 +117,8 @@ app.use((req, res, next) => {
 
 // Public Routes
 app.use('/api/auth', authRoutes);
+const paymentEmailRoutes = require('./src/routes/paymentEmail');
+app.use('/api/payment-email', paymentEmailRoutes.publicRouter);
 
 // Admin Routes (no requieren sede / tenant context)
 const adminRoutes = require('./src/routes/userManagement');
@@ -141,6 +144,7 @@ app.use('/api/ai-knowledge', jwtAuth, require('./src/routes/ai_knowledge'));
 app.use('/api/dashboard', jwtAuth, require('./src/routes/dashboard'));
 app.use('/api/wa-templates', jwtAuth, require('./src/routes/waTemplates'));
 app.use('/api/payments', jwtAuth, require('./src/routes/payments'));
+app.use('/api/payment-email', jwtAuth, paymentEmailRoutes.protectedRouter);
 app.use('/api/lizto', jwtAuth, require('./src/routes/lizto'));
 app.use('/api', jwtAuth, messageRoutes);
 
@@ -259,6 +263,7 @@ const startServer = async () => {
 
     // Start background jobs
     startTimeTrackerJob();
+    startPaymentEmailJob();
 
     // Start listening
     server.listen(config.port, () => {
