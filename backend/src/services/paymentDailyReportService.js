@@ -269,11 +269,12 @@ async function buildDailySummaryData(tenant, config) {
 }
 
 async function ensureDailyReportMetaTemplate(tenant) {
-    if (!tenant?.wa_waba_id || !tenant?.wa_access_token) {
-        throw new Error('La sede no tiene configurado WABA ID o Access Token de WhatsApp Oficial.');
+    const wabaId = tenant?.wa_business_account_id || tenant?.wa_waba_id;
+    if (!wabaId || !tenant?.wa_access_token) {
+        throw new Error('La sede no tiene configurado WABA ID (wa_business_account_id) o Access Token de WhatsApp Oficial.');
     }
 
-    const checkUrl = `${GRAPH_BASE}/${tenant.wa_waba_id}/message_templates?name=${encodeURIComponent(DAILY_REPORT_TEMPLATE_NAME)}`;
+    const checkUrl = `${GRAPH_BASE}/${wabaId}/message_templates?name=${encodeURIComponent(DAILY_REPORT_TEMPLATE_NAME)}`;
     const checkRes = await fetch(checkUrl, {
         headers: { Authorization: `Bearer ${tenant.wa_access_token}` }
     });
@@ -296,7 +297,7 @@ async function ensureDailyReportMetaTemplate(tenant) {
         };
     }
 
-    const createRes = await fetch(`${GRAPH_BASE}/${tenant.wa_waba_id}/message_templates`, {
+    const createRes = await fetch(`${GRAPH_BASE}/${wabaId}/message_templates`, {
         method: 'POST',
         headers: {
             Authorization: `Bearer ${tenant.wa_access_token}`,
@@ -344,9 +345,10 @@ async function ensureDailyReportMetaTemplate(tenant) {
 }
 
 async function getTemplateParamCount(tenant, templateName) {
-    if (!tenant?.wa_waba_id || !tenant?.wa_access_token || !templateName) return null;
+    const wabaId = tenant?.wa_business_account_id || tenant?.wa_waba_id;
+    if (!wabaId || !tenant?.wa_access_token || !templateName) return null;
     try {
-        const url = `${GRAPH_BASE}/${tenant.wa_waba_id}/message_templates?name=${encodeURIComponent(templateName)}`;
+        const url = `${GRAPH_BASE}/${wabaId}/message_templates?name=${encodeURIComponent(templateName)}`;
         const res = await fetch(url, {
             headers: { Authorization: `Bearer ${tenant.wa_access_token}` }
         });

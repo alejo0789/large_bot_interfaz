@@ -14,7 +14,7 @@ async function runPaymentDailyReports() {
 
         const { rows } = await dbManager.masterPool.query(
             `SELECT c.*, t.id as tenant_id, t.slug, t.name, t.db_connection_string,
-                    t.whatsapp_provider, t.wa_phone_number_id, t.wa_access_token, t.wa_waba_id,
+                    t.whatsapp_provider, t.wa_phone_number_id, t.wa_access_token, t.wa_business_account_id,
                     t.evolution_instance, t.evolution_api_key
              FROM payment_daily_report_configs c
              JOIN tenants t ON t.slug = c.tenant_slug
@@ -37,7 +37,7 @@ async function runPaymentDailyReports() {
                 whatsapp_provider: row.whatsapp_provider,
                 wa_phone_number_id: row.wa_phone_number_id,
                 wa_access_token: row.wa_access_token,
-                wa_waba_id: row.wa_waba_id,
+                wa_business_account_id: row.wa_business_account_id,
                 evolution_instance: row.evolution_instance,
                 evolution_api_key: row.evolution_api_key
             };
