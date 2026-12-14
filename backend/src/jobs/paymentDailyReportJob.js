@@ -18,7 +18,7 @@ async function runPaymentDailyReports() {
                     t.evolution_instance, t.evolution_api_key
              FROM payment_daily_report_configs c
              JOIN tenants t ON t.slug = c.tenant_slug
-             WHERE t.is_active = TRUE
+             WHERE COALESCE(t.is_active, TRUE) = TRUE
                AND c.enabled = TRUE
                AND COALESCE(c.recipient_phone, '') <> ''
                AND (c.last_sent_date IS NULL OR c.last_sent_date <> $1)
