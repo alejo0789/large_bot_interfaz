@@ -618,6 +618,10 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
             setErrorMsg('El nombre del cliente es obligatorio.');
             return;
         }
+        if (!matchedCustomer?.id && !formData.cedula.trim() && !formData.telefono.trim()) {
+            setErrorMsg('Para crear un cliente nuevo en Lizto debes ingresar su Cédula o Celular.');
+            return;
+        }
         if (!formData.service_id) {
             setErrorMsg('Selecciona un servicio.');
             return;
