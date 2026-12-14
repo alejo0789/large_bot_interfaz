@@ -1,0 +1,461 @@
+const { dbManager } = require('../config/database');
+const { tenantContext } = require('../utils/tenantContext');
+const liztoRouter = require('../routes/lizto');
+const conversationService = require('./conversationService');
+const messageService = require('./messageService');
+
+const GRAPH_API_VERSION = process.env.WHATSAPP_GRAPH_API_VERSION || 'v22.0';
+const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
+
+let tablesReady = false;
+async function ensureReminderTables() {
+    if (tablesReady) return;
+    await dbManager.masterPool.query(`
+        CREATE TABLE IF NOT EXISTS appointment_reminder_configs (
+            tenant_slug VARCHAR(120) PRIMARY KEY,
+            enabled BOOLEAN NOT NULL DEFAULT FALSE,
+            send_time VARCHAR(5) NOT NULL DEFAULT '18:00',
+            lizto_user_id VARCHAR(120),
+            lizto_location_id VARCHAR(40),
+            template_name VARCHAR(255),
+            template_language VARCHAR(20) NOT NULL DEFAULT 'es',
+            variable_mapping JSONB NOT NULL DEFAULT '{}'::jsonb,
+            last_sent_date VARCHAR(10),
+            last_sent_at TIMESTAMPTZ,
+            last_sent_count INTEGER NOT NULL DEFAULT 0,
+            last_failed_count INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    `);
+    await dbManager.masterPool.query(`
+        CREATE TABLE IF NOT EXISTS appointment_reminder_logs (
+            id SERIAL PRIMARY KEY,
+            tenant_slug VARCHAR(120) NOT NULL,
+            target_date VARCHAR(10) NOT NULL,
+            reservation_id VARCHAR(80) NOT NULL,
+            customer_phone VARCHAR(40),
+            customer_name VARCHAR(255),
+            status VARCHAR(30) NOT NULL,
+            error TEXT,
+            sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE (tenant_slug, target_date, reservation_id)
+        )
+    `);
+    tablesReady = true;
+}
+
+function getTodayColombiaDateAndTime(now = new Date()) {
+    const dateStr = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Bogota',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).format(now);
+
+    const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'America/Bogota',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+    }).formatToParts(now);
+
+    const hour = parts.find((p) => p.type === 'hour')?.value || '00';
+    const minute = parts.find((p) => p.type === 'minute')?.value || '00';
+    return { dateStr, hhmm: `${hour}:${minute}` };
+}
+
+function getTomorrowColombiaDateStr(now = new Date()) {
+    const { dateStr } = getTodayColombiaDateAndTime(now);
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + 1));
+    return dt.toISOString().slice(0, 10);
+}
+
+function formatTime12h(hm) {
+    const m = String(hm || '').match(/^(\d{1,2}):(\d{2})/);
+    if (!m) return String(hm || '');
+    let h = parseInt(m[1], 10);
+    const min = m[2];
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return `${h}:${min} ${ampm}`;
+}
+
+function normalizeWaPhone(raw) {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.length === 10 && digits.startsWith('3')) return `57${digits}`;
+    return digits;
+}
+
+async function getConfig(tenantSlug) {
+    await ensureReminderTables();
+    const { rows } = await dbManager.masterPool.query(
+        'SELECT * FROM appointment_reminder_configs WHERE tenant_slug = $1',
+        [tenantSlug]
+    );
+    return rows[0] || {
+        tenant_slug: tenantSlug,
+        enabled: false,
+        send_time: '18:00',
+        lizto_user_id: null,
+        lizto_location_id: '',
+        template_name: '',
+        template_language: 'es',
+        variable_mapping: { '1': 'first_name', '2': 'time_12h', '3': 'service_name' },
+        last_sent_date: null,
+        last_sent_at: null,
+        last_sent_count: 0,
+        last_failed_count: 0,
+        last_error: null
+    };
+}
+
+async function upsertConfig(tenantSlug, payload, userId = null) {
+    await ensureReminderTables();
+    const existing = await getConfig(tenantSlug);
+    const enabled = payload.enabled !== undefined ? Boolean(payload.enabled) : Boolean(existing.enabled);
+    const sendTime = /^\d{2}:\d{2}$/.test(String(payload.send_time || ''))
+        ? String(payload.send_time)
+        : (existing.send_time || '18:00');
+    const liztoLocationId = payload.lizto_location_id !== undefined
+        ? String(payload.lizto_location_id || '').trim()
+        : (existing.lizto_location_id || '');
+    const templateName = payload.template_name !== undefined
+        ? String(payload.template_name || '').trim()
+        : (existing.template_name || '');
+    const templateLanguage = payload.template_language !== undefined
+        ? (String(payload.template_language || '').trim() || 'es')
+        : (existing.template_language || 'es');
+    const variableMapping = payload.variable_mapping && typeof payload.variable_mapping === 'object'
+        ? payload.variable_mapping
+        : (existing.variable_mapping || {});
+    const liztoUserId = userId ? String(userId) : (existing.lizto_user_id || null);
+
+    const { rows } = await dbManager.masterPool.query(
+        `INSERT INTO appointment_reminder_configs (
+            tenant_slug, enabled, send_time, lizto_user_id, lizto_location_id,
+            template_name, template_language, variable_mapping, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, NOW())
+        ON CONFLICT (tenant_slug) DO UPDATE SET
+            enabled = EXCLUDED.enabled,
+            send_time = EXCLUDED.send_time,
+            lizto_user_id = COALESCE(EXCLUDED.lizto_user_id, appointment_reminder_configs.lizto_user_id),
+            lizto_location_id = EXCLUDED.lizto_location_id,
+            template_name = EXCLUDED.template_name,
+            template_language = EXCLUDED.template_language,
+            variable_mapping = EXCLUDED.variable_mapping,
+            updated_at = NOW()
+        RETURNING *`,
+        [
+            tenantSlug,
+            enabled,
+            sendTime,
+            liztoUserId,
+            liztoLocationId,
+            templateName,
+            templateLanguage,
+            JSON.stringify(variableMapping)
+        ]
+    );
+    return rows[0];
+}
+
+async function resolveLiztoScope(tenantSlug, preferredUserId) {
+    if (preferredUserId) {
+        const { rows } = await dbManager.masterPool.query(
+            'SELECT user_id FROM lizto_credentials WHERE user_id = $1 AND tenant_slug = $2 LIMIT 1',
+            [String(preferredUserId), tenantSlug]
+        );
+        if (rows[0]) {
+            const uid = String(rows[0].user_id);
+            return { userId: uid, tenantSlug: String(tenantSlug), cacheKey: `${uid}:${tenantSlug}` };
+        }
+    }
+    const { rows } = await dbManager.masterPool.query(
+        'SELECT user_id FROM lizto_credentials WHERE tenant_slug = $1 ORDER BY updated_at DESC LIMIT 1',
+        [tenantSlug]
+    );
+    if (rows[0]) {
+        const uid = String(rows[0].user_id);
+        return { userId: uid, tenantSlug: String(tenantSlug), cacheKey: `${uid}:${tenantSlug}` };
+    }
+    return null;
+}
+
+async function fetchAppointmentsForTenant(tenantSlug, config, targetDateStr) {
+    const scope = await resolveLiztoScope(tenantSlug, config?.lizto_user_id);
+    if (!scope) {
+        throw new Error('No hay credenciales de Lizto conectadas para esta sede.');
+    }
+    const LIZTO_SERVICE_URL = (process.env.LIZTO_SERVICE_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+    const params = { date: targetDateStr };
+    if (config?.lizto_location_id) params.location_id = config.lizto_location_id;
+
+    const result = await liztoRouter.callMicroWithAutoRelogin(scope, {
+        method: 'get',
+        url: `${LIZTO_SERVICE_URL}/api/calendar/appointments`,
+        params,
+        timeout: 45000
+    });
+    if (result?.missingCredentials) {
+        throw new Error('No hay credenciales de Lizto conectadas para esta sede.');
+    }
+    return result?.resp?.data || { date: targetDateStr, items: [], count: 0 };
+}
+
+async function fetchTemplateMetaDetails(tenant, templateName) {
+    const wabaId = tenant?.wa_business_account_id;
+    if (!wabaId || !tenant?.wa_access_token || !templateName) return null;
+    try {
+        const url = `${GRAPH_BASE}/${wabaId}/message_templates?name=${encodeURIComponent(templateName)}`;
+        const res = await fetch(url, {
+            headers: { Authorization: `Bearer ${tenant.wa_access_token}` }
+        });
+        const data = await res.json();
+        const tpl = Array.isArray(data?.data)
+            ? data.data.find((t) => t.name === templateName) || data.data[0]
+            : null;
+        if (!tpl) return null;
+        const bodyComp = (tpl.components || []).find((c) => c.type === 'BODY');
+        const bodyText = String(bodyComp?.text || '');
+        const matches = bodyText.match(/\{\{\d+\}\}/g);
+        const paramCount = matches
+            ? Math.max(...matches.map((m) => parseInt(m.replace(/\D/g, ''), 10) || 0))
+            : 0;
+        return {
+            name: tpl.name,
+            language: tpl.language || 'es',
+            bodyText,
+            paramCount
+        };
+    } catch {
+        return null;
+    }
+}
+
+function resolveAppointmentField(fieldKey, appt, sedeName) {
+    switch (fieldKey) {
+        case 'first_name':
+            return appt.first_name || 'Cliente';
+        case 'customer_name':
+            return appt.customer_name || 'Cliente';
+        case 'time_12h':
+            return formatTime12h(appt.start_time);
+        case 'time_24h':
+            return appt.start_time || '';
+        case 'date':
+            return appt.date || '';
+        case 'service_name':
+            return appt.service_name || 'tu cita';
+        case 'staff_name':
+            return appt.staff_name || 'nuestro equipo';
+        case 'sede_name':
+            return sedeName || '';
+        default:
+            return appt.first_name || '';
+    }
+}
+
+async function sendMetaReminderTemplate(tenant, cleanPhone, templateName, templateLanguage, tplDetails, appt, mapping, sedeName) {
+    if (!tenant?.wa_phone_number_id || !tenant?.wa_access_token) {
+        throw new Error('La sede no tiene configurada la API Oficial de WhatsApp.');
+    }
+
+    const paramCount = tplDetails?.paramCount ?? 0;
+    const parameters = [];
+    for (let i = 1; i <= paramCount; i++) {
+        const fieldKey = mapping?.[String(i)] || (i === 1 ? 'first_name' : i === 2 ? 'time_12h' : 'service_name');
+        const val = String(resolveAppointmentField(fieldKey, appt, sedeName) || '-').slice(0, 1000);
+        parameters.push({ type: 'text', text: val });
+    }
+
+    const body = {
+        messaging_product: 'whatsapp',
+        to: cleanPhone,
+        type: 'template',
+        template: {
+            name: templateName,
+            language: { code: templateLanguage || 'es' },
+            ...(parameters.length > 0 ? { components: [{ type: 'body', parameters }] } : {})
+        }
+    };
+
+    const res = await fetch(`${GRAPH_BASE}/${tenant.wa_phone_number_id}/messages`, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${tenant.wa_access_token}`,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    if (!res.ok || !data?.messages?.[0]?.id) {
+        throw new Error(data?.error?.message || `Meta API error (${res.status})`);
+    }
+
+    let renderedText = tplDetails?.bodyText || `📋 [Recordatorio: ${templateName}]`;
+    parameters.forEach((p, idx) => {
+        renderedText = renderedText.replace(new RegExp(`\\{\\{${idx + 1}\\}\\}`, 'g'), p.text);
+    });
+
+    return { whatsappId: data.messages[0].id, renderedText };
+}
+
+async function sendRemindersForTenant(tenant, config, { isTest = false, testPhone = null } = {}) {
+    await ensureReminderTables();
+    if (!config?.template_name) {
+        throw new Error('Selecciona una plantilla Meta para enviar los recordatorios.');
+    }
+    if (tenant.whatsapp_provider !== 'official') {
+        throw new Error('Esta sede no tiene activa la API Oficial de WhatsApp.');
+    }
+
+    const { dateStr: todayStr } = getTodayColombiaDateAndTime();
+    const targetDate = getTomorrowColombiaDateStr();
+    const liztoResp = await fetchAppointmentsForTenant(tenant.slug, config, targetDate);
+    const sedeName = liztoResp?.location_name || tenant.name || tenant.slug;
+    const allItems = Array.isArray(liztoResp?.items) ? liztoResp.items : [];
+
+    const tplDetails = await fetchTemplateMetaDetails(tenant, config.template_name);
+    const effectiveLang = tplDetails?.language || config.template_language || 'es';
+    const mapping = config.variable_mapping || {};
+
+    if (isTest && testPhone) {
+        const cleanTestPhone = normalizeWaPhone(testPhone);
+        if (!cleanTestPhone) throw new Error('Ingresa un número de WhatsApp válido para la prueba.');
+        const sampleAppt = allItems[0] || {
+            reservation_id: 'TEST',
+            customer_name: 'Clienta Prueba',
+            first_name: 'Clienta',
+            cellphone: cleanTestPhone,
+            date: targetDate,
+            start_time: '09:00',
+            service_name: 'Alisado',
+            staff_name: 'Especialista'
+        };
+        const sentRes = await sendMetaReminderTemplate(
+            tenant,
+            cleanTestPhone,
+            config.template_name,
+            effectiveLang,
+            tplDetails,
+            sampleAppt,
+            mapping,
+            sedeName
+        );
+        return {
+            target_date: targetDate,
+            total_appointments: allItems.length,
+            sent: 1,
+            failed: 0,
+            skipped_no_phone: 0,
+            already_sent: 0,
+            test_phone: cleanTestPhone,
+            preview_text: sentRes.renderedText
+        };
+    }
+
+    const tenantPool = await dbManager.getPool(tenant.id, tenant.db_connection_string);
+    const { rows: alreadyRows } = await dbManager.masterPool.query(
+        `SELECT reservation_id FROM appointment_reminder_logs
+         WHERE tenant_slug = $1 AND target_date = $2 AND status = 'sent'`,
+        [tenant.slug, targetDate]
+    );
+    const alreadySentIds = new Set(alreadyRows.map((r) => String(r.reservation_id)));
+
+    let sent = 0;
+    let failed = 0;
+    let skippedNoPhone = 0;
+    let alreadySent = 0;
+    const errors = [];
+
+    for (const appt of allItems) {
+        const resId = String(appt.reservation_id || `${appt.customer_id || appt.customer_name}_${appt.start_time}`);
+        if (alreadySentIds.has(resId)) {
+            alreadySent++;
+            continue;
+        }
+        const phone = normalizeWaPhone(appt.cellphone);
+        if (!phone || phone.length < 10) {
+            skippedNoPhone++;
+            continue;
+        }
+
+        try {
+            const { whatsappId, renderedText } = await sendMetaReminderTemplate(
+                tenant,
+                phone,
+                config.template_name,
+                effectiveLang,
+                tplDetails,
+                appt,
+                mapping,
+                sedeName
+            );
+            sent++;
+
+            await dbManager.masterPool.query(
+                `INSERT INTO appointment_reminder_logs (tenant_slug, target_date, reservation_id, customer_phone, customer_name, status)
+                 VALUES ($1, $2, $3, $4, $5, 'sent')
+                 ON CONFLICT (tenant_slug, target_date, reservation_id) DO UPDATE SET status = 'sent', error = NULL, sent_at = NOW()`,
+                [tenant.slug, targetDate, resId, phone, appt.customer_name || 'Cliente']
+            );
+
+            await tenantContext.run({ tenant, db: tenantPool }, async () => {
+                try {
+                    await conversationService.upsert(phone, appt.customer_name || `Cliente ${phone.slice(-4)}`);
+                    await messageService.create({
+                        phone,
+                        sender: 'agent',
+                        text: renderedText,
+                        status: 'sent',
+                        whatsappId,
+                        timestamp: new Date().toISOString()
+                    });
+                    await conversationService.updateLastMessage(phone, renderedText, true);
+                } catch (_) {}
+            });
+        } catch (err) {
+            failed++;
+            errors.push({ customer: appt.customer_name, phone, error: err.message });
+            await dbManager.masterPool.query(
+                `INSERT INTO appointment_reminder_logs (tenant_slug, target_date, reservation_id, customer_phone, customer_name, status, error)
+                 VALUES ($1, $2, $3, $4, $5, 'failed', $6)
+                 ON CONFLICT (tenant_slug, target_date, reservation_id) DO UPDATE SET status = 'failed', error = EXCLUDED.error, sent_at = NOW()`,
+                [tenant.slug, targetDate, resId, phone, appt.customer_name || 'Cliente', String(err.message).slice(0, 400)]
+            ).catch(() => {});
+        }
+    }
+
+    if (!isTest) {
+        await dbManager.masterPool.query(
+            `UPDATE appointment_reminder_configs
+             SET last_sent_date = $1, last_sent_at = NOW(), last_sent_count = $2, last_failed_count = $3, last_error = $4, updated_at = NOW()
+             WHERE tenant_slug = $5`,
+            [todayStr, sent, failed, errors[0]?.error || null, tenant.slug]
+        );
+    }
+
+    return {
+        target_date: targetDate,
+        total_appointments: allItems.length,
+        sent,
+        failed,
+        skipped_no_phone: skippedNoPhone,
+        already_sent: alreadySent,
+        errors: errors.slice(0, 10)
+    };
+}
+
+module.exports = {
+    ensureReminderTables,
+    getTodayColombiaDateAndTime,
+    getTomorrowColombiaDateStr,
+    getConfig,
+    upsertConfig,
+    fetchAppointmentsForTenant,
+    sendRemindersForTenant
+};

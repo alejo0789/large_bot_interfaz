@@ -27,6 +27,7 @@ const { testConnection } = require('./src/config/database');
 const { startTimeTrackerJob } = require('./src/jobs/timeTrackerJob');
 const { startPaymentEmailJob } = require('./src/jobs/paymentEmailJob');
 const { startPaymentDailyReportJob } = require('./src/jobs/paymentDailyReportJob');
+const { startAppointmentReminderJob } = require('./src/jobs/appointmentReminderJob');
 
 // Middleware
 const { errorHandler } = require('./src/middleware/errorHandler');
@@ -147,6 +148,7 @@ app.use('/api/wa-templates', jwtAuth, require('./src/routes/waTemplates'));
 app.use('/api/payments', jwtAuth, require('./src/routes/payments'));
 app.use('/api/payment-email', jwtAuth, paymentEmailRoutes.protectedRouter);
 app.use('/api/lizto', jwtAuth, require('./src/routes/lizto'));
+app.use('/api/reminders', jwtAuth, require('./src/routes/reminders'));
 app.use('/api', jwtAuth, messageRoutes);
 
 // External Webhooks and Integration Routes (Not always using JWT)
@@ -266,6 +268,7 @@ const startServer = async () => {
     startTimeTrackerJob();
     startPaymentEmailJob();
     startPaymentDailyReportJob();
+    startAppointmentReminderJob();
 
     // Start listening
     server.listen(config.port, () => {

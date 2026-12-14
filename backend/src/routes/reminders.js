@@ -1,0 +1,78 @@
+const express = require('express');
+const { tenantContext } = require('../utils/tenantContext');
+const svc = require('../services/appointmentReminderService');
+
+const router = express.Router();
+
+function getTenantSlug(req) {
+    return req.tenant?.slug || req.headers['x-sede-slug'] || 'cali';
+}
+
+function getUserId(req) {
+    return req.user?.id !== undefined && req.user?.id !== null
+        ? String(req.user.id)
+        : (req.user?.username || null);
+}
+
+router.get('/config', async (req, res) => {
+    try {
+        const config = await svc.getConfig(getTenantSlug(req));
+        return res.json({
+            config,
+            tomorrow_date: svc.getTomorrowColombiaDateStr()
+        });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+router.put('/config', async (req, res) => {
+    try {
+        const config = await svc.upsertConfig(getTenantSlug(req), req.body || {}, getUserId(req));
+        return res.json({ ok: true, config });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+router.get('/preview', async (req, res) => {
+    try {
+        const tenantSlug = getTenantSlug(req);
+        const saved = await svc.getConfig(tenantSlug);
+        const targetDate = req.query.date || svc.getTomorrowColombiaDateStr();
+        const cfg = {
+            ...saved,
+            lizto_location_id: req.query.location_id !== undefined ? String(req.query.location_id) : saved.lizto_location_id,
+            lizto_user_id: getUserId(req) || saved.lizto_user_id
+        };
+        const data = await svc.fetchAppointmentsForTenant(tenantSlug, cfg, targetDate);
+        return res.json({ ok: true, ...data });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+router.post('/send-now', async (req, res) => {
+    try {
+        const tenant = tenantContext.getStore()?.tenant || req.tenant;
+        if (!tenant) {
+            return res.status(400).json({ error: 'Sede no resuelta.' });
+        }
+        const saved = await svc.getConfig(tenant.slug);
+        const cfg = {
+            ...saved,
+            ...(req.body || {}),
+            lizto_user_id: getUserId(req) || saved.lizto_user_id
+        };
+        const isTest = Boolean(req.body?.test_phone);
+        const result = await svc.sendRemindersForTenant(tenant, cfg, {
+            isTest,
+            testPhone: req.body?.test_phone || null
+        });
+        return res.json({ ok: true, ...result });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+module.exports = router;

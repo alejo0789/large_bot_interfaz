@@ -551,6 +551,31 @@ router.post('/vouchers/deposit', async (req, res) => {
     }
 });
 
+// GET /api/lizto/calendar/appointments
+router.get('/calendar/appointments', async (req, res) => {
+    const scope = getScopeKey(req);
+    try {
+        const result = await callMicroWithAutoRelogin(scope, {
+            method: 'get',
+            url: `${LIZTO_SERVICE_URL}/api/calendar/appointments`,
+            params: {
+                date: req.query.date,
+                location_id: req.query.location_id
+            },
+            timeout: 45000
+        });
+        if (result.missingCredentials) {
+            return res.status(422).json({
+                error: 'Conecta tu cuenta de Lizto en Reportes Lizto para consultar citas.',
+                needs_credentials: true
+            });
+        }
+        return res.json(result.resp.data);
+    } catch (err) {
+        return handleAxiosError(res, err);
+    }
+});
+
 // GET /api/lizto/reports/cash-register-income
 router.get('/reports/cash-register-income', async (req, res) => {
     const scope = getScopeKey(req);

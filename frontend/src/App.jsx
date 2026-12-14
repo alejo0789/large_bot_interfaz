@@ -30,6 +30,7 @@ import MainLayout from './components/MainLayout';
 import AIArea from './components/AI/AIArea';
 import Dashboard from './components/Dashboard/Dashboard';
 import PaymentsDashboard from './components/Dashboard/PaymentsDashboard';
+import RemindersDashboard from './components/Dashboard/RemindersDashboard';
 import LiztoReports from './components/Lizto/LiztoReports';
 import BulkActionsBar from './components/Sidebar/BulkActionsBar';
 import AdminPanel from './components/Admin/AdminPanel';
@@ -1740,6 +1741,7 @@ const AuthenticatedApp = () => {
 
             {activeTab === 'dashboard' && <Dashboard isMobile={isMobile} />}
             {activeTab === 'payments_dashboard' && <PaymentsDashboard isMobile={isMobile} />}
+            {activeTab === 'reminders' && <RemindersDashboard isMobile={isMobile} />}
             {hasVisitedLizto && (
                 <div style={{
                     display: activeTab === 'lizto_reports' ? 'flex' : 'none',
