@@ -6,7 +6,7 @@ const liztoRouter = require('../routes/lizto');
 
 const GRAPH_API_VERSION = process.env.WHATSAPP_GRAPH_API_VERSION || 'v22.0';
 const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
-const DAILY_REPORT_TEMPLATE_NAME = 'resumen_diario_ingresos';
+const DAILY_REPORT_TEMPLATE_NAME = 'resumen_diario_ingresos_v2';
 
 let tableReady = false;
 async function ensureDailyReportTable() {
@@ -316,7 +316,7 @@ async function ensureDailyReportMetaTemplate(tenant) {
             components: [
                 {
                     type: 'BODY',
-                    text: 'Resumen diario de ingresos - {{1}}\n\nBancolombia (Lizto): {{2}}\nBancolombia Real (Correo): {{3}}\nOtros medios en Lizto: {{4}}\nTotal Lizto del día: {{5}}\n\nReporte automático generado por el CRM.',
+                    text: '📊 *Resumen diario de ingresos - {{1}}*\n\n🏦 *Bancolombia (Lizto):* {{2}}\n📩 *Bancolombia Real (Correo):* {{3}}\n\n💳 *Otros medios en Lizto:*\n{{4}}\n\n💰 *Total Lizto del día:* {{5}}\n\n_Reporte automático generado por el CRM._',
                     example: {
                         body_text: [[
                             'Sede Cali (2026-12-14)',
@@ -428,7 +428,7 @@ async function sendDailyReportForTenant(tenant, config, { isTest = false } = {})
 
     let effectiveTemplateName = config?.template_name || '';
     let effectiveTemplateLang = config?.template_language || 'es';
-    if (tenant.whatsapp_provider === 'official' && !effectiveTemplateName) {
+    if (tenant.whatsapp_provider === 'official' && (!effectiveTemplateName || effectiveTemplateName === 'resumen_diario_ingresos')) {
         const ensured = await ensureDailyReportMetaTemplate(tenant);
         effectiveTemplateName = ensured.name;
         effectiveTemplateLang = ensured.language || 'es';

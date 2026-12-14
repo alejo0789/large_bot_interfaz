@@ -726,7 +726,7 @@ const PaymentsDashboard = ({ isMobile }) => {
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '8px', fontSize: '0.75rem', color: '#64748b' }}>
                         <span>
-                            Usa automáticamente la plantilla Meta <code>resumen_diario_ingresos</code> (se crea al vincular el correo o al enviar). Si no hay correo conectado o saldo en banco, envía solo lo de Lizto.
+                            Usa automáticamente la plantilla Meta <code>resumen_diario_ingresos_v2</code> (se crea al vincular el correo o al enviar). Si no hay correo conectado o saldo en banco, envía solo lo de Lizto.
                         </span>
                         {dailyReportNotice && (
                             <span style={{ fontWeight: 600, color: dailyReportNotice.startsWith('Error') ? '#dc2626' : '#059669' }}>
