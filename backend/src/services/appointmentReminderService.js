@@ -165,6 +165,7 @@ async function upsertConfig(tenantSlug, payload, userId = null) {
     const confirmationImageUrl = payload.confirmation_image_url !== undefined
         ? String(payload.confirmation_image_url || '').trim()
         : (existing.confirmation_image_url || '');
+    const shouldResetLastSent = (sendTime !== existing.send_time) || (!existing.enabled && enabled);
 
     const { rows } = await dbManager.masterPool.query(
         `INSERT INTO appointment_reminder_configs (
@@ -185,6 +186,8 @@ async function upsertConfig(tenantSlug, payload, userId = null) {
             confirmation_trigger = EXCLUDED.confirmation_trigger,
             confirmation_message = EXCLUDED.confirmation_message,
             confirmation_image_url = EXCLUDED.confirmation_image_url,
+            last_sent_date = CASE WHEN $13 THEN NULL ELSE appointment_reminder_configs.last_sent_date END,
+            last_error = CASE WHEN $13 THEN NULL ELSE appointment_reminder_configs.last_error END,
             updated_at = NOW()
         RETURNING *`,
         [
@@ -199,7 +202,8 @@ async function upsertConfig(tenantSlug, payload, userId = null) {
             confirmationEnabled,
             confirmationTrigger,
             confirmationMessage,
-            confirmationImageUrl
+            confirmationImageUrl,
+            shouldResetLastSent
         ]
     );
     return rows[0];

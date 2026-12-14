@@ -103,6 +103,7 @@ async function upsertConfig(tenantSlug, payload, userId = null) {
         ? (String(payload.template_language || '').trim() || 'es')
         : (existing.template_language || 'es');
     const liztoUserId = userId ? String(userId) : (existing.lizto_user_id || null);
+    const shouldResetLastSent = (sendTime !== existing.send_time) || (!existing.enabled && enabled);
 
     const { rows } = await dbManager.masterPool.query(
         `INSERT INTO payment_daily_report_configs (
@@ -118,9 +119,11 @@ async function upsertConfig(tenantSlug, payload, userId = null) {
             lizto_location_id = EXCLUDED.lizto_location_id,
             template_name = EXCLUDED.template_name,
             template_language = EXCLUDED.template_language,
+            last_sent_date = CASE WHEN $9 THEN NULL ELSE payment_daily_report_configs.last_sent_date END,
+            last_error = CASE WHEN $9 THEN NULL ELSE payment_daily_report_configs.last_error END,
             updated_at = NOW()
         RETURNING *`,
-        [tenantSlug, enabled, sendTime, recipientPhone, liztoUserId, liztoLocationId, templateName, templateLanguage]
+        [tenantSlug, enabled, sendTime, recipientPhone, liztoUserId, liztoLocationId, templateName, templateLanguage, shouldResetLastSent]
     );
     return rows[0];
 }
