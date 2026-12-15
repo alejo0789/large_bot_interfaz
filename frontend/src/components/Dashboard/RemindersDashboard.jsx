@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import apiFetch from '../../utils/api';
 import { useTenant } from '../../hooks/useTenant';
+import { useAuth } from '../../hooks/useAuth';
 
 const FIELD_OPTIONS = [
     { value: 'first_name', label: 'Primer nombre (ej. Leidy)' },
@@ -62,6 +63,32 @@ const formatTime12h = (hm) => {
 
 const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
     const { currentTenant } = useTenant();
+    const { user } = useAuth();
+    const authorizedTenants = useMemo(() => {
+        if (Array.isArray(user?.tenants) && user.tenants.length > 0) return user.tenants;
+        return currentTenant ? [currentTenant] : [];
+    }, [user, currentTenant]);
+    const [selectedTenantSlug, setSelectedTenantSlug] = useState(
+        () => currentTenant?.slug || user?.tenants?.[0]?.slug || ''
+    );
+    const activeTenant = useMemo(
+        () => authorizedTenants.find((t) => t.slug === selectedTenantSlug) || currentTenant,
+        [authorizedTenants, selectedTenantSlug, currentTenant]
+    );
+
+    useEffect(() => {
+        if (!selectedTenantSlug && authorizedTenants.length > 0) {
+            setSelectedTenantSlug(currentTenant?.slug || authorizedTenants[0].slug);
+        }
+    }, [authorizedTenants, currentTenant, selectedTenantSlug]);
+
+    const sedeFetch = (endpoint, options = {}) => {
+        const headers = { ...(options.headers || {}) };
+        if (selectedTenantSlug) {
+            headers['x-sede-slug'] = selectedTenantSlug;
+        }
+        return apiFetch(endpoint, { ...options, headers });
+    };
     const [config, setConfig] = useState({
         enabled: false,
         send_time: '18:00',
@@ -92,6 +119,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
     const [liztoConfigured, setLiztoConfigured] = useState(true);
 
     useEffect(() => {
+        if (!selectedTenantSlug) return;
         let cancelled = false;
         setAppointments([]);
         setTemplates([]);
@@ -99,9 +127,9 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
         (async () => {
             try {
                 const [cfgRes, locRes, tplRes] = await Promise.all([
-                    apiFetch('/api/reminders/config'),
-                    apiFetch('/api/lizto/status'),
-                    apiFetch('/api/wa-templates')
+                    sedeFetch('/api/reminders/config'),
+                    sedeFetch('/api/lizto/status'),
+                    sedeFetch('/api/wa-templates')
                 ]);
 
                 let loadedLocId = '';
@@ -110,7 +138,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                     setLiztoConfigured(Boolean(locJson.configured));
                     const locs = locJson.locations || [];
                     setLocations(locs);
-                    loadedLocId = matchTenantLocation(locs, currentTenant, locJson.default_location_id);
+                    loadedLocId = matchTenantLocation(locs, activeTenant, locJson.default_location_id);
                 }
 
                 if (!cancelled && tplRes.ok) {
@@ -141,7 +169,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
             } catch (_) {}
         })();
         return () => { cancelled = true; };
-    }, [currentTenant]);
+    }, [selectedTenantSlug]);
 
     const fetchPreviewAppointments = async (overrideLocId = config.lizto_location_id) => {
         setLoadingAppts(true);
@@ -149,7 +177,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
         try {
             const params = new URLSearchParams();
             if (overrideLocId) params.set('location_id', String(overrideLocId));
-            const res = await apiFetch(`/api/reminders/preview?${params.toString()}`);
+            const res = await sedeFetch(`/api/reminders/preview?${params.toString()}`);
             const json = await res.json();
             if (!res.ok) throw new Error(json.error || 'No se pudieron consultar las citas en Lizto');
             setAppointments(json.items || []);
@@ -163,9 +191,10 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
     };
 
     useEffect(() => {
+        if (!selectedTenantSlug) return;
         if (!config.lizto_location_id && locations.length > 0) return;
         fetchPreviewAppointments(config.lizto_location_id);
-    }, [currentTenant, config.lizto_location_id]);
+    }, [selectedTenantSlug, config.lizto_location_id]);
 
     const selectedTemplate = useMemo(
         () => templates.find((t) => t.name === config.template_name) || null,
@@ -195,7 +224,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
             service_name: 'Alisado',
             staff_name: 'Especialista'
         };
-        const sedeName = locations.find((l) => String(l.id) === String(config.lizto_location_id))?.name || currentTenant?.name || '';
+        const sedeName = locations.find((l) => String(l.id) === String(config.lizto_location_id))?.name || activeTenant?.name || '';
         const resolve = (key) => {
             switch (key) {
                 case 'first_name': return sample.first_name || 'Clienta';
@@ -215,7 +244,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
             out = out.replace(new RegExp(`\\{\\{${idx}\\}\\}`, 'g'), resolve(key));
         });
         return out;
-    }, [templateBodyText, templateVarIndices, appointments, config.variable_mapping, config.lizto_location_id, locations, currentTenant, tomorrowDate]);
+    }, [templateBodyText, templateVarIndices, appointments, config.variable_mapping, config.lizto_location_id, locations, activeTenant, tomorrowDate]);
 
     const handleUploadConfirmationImage = async (e) => {
         const file = e.target.files?.[0];
@@ -225,7 +254,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
         try {
             const fd = new FormData();
             fd.append('image', file);
-            const res = await apiFetch('/api/reminders/upload-image', {
+            const res = await sedeFetch('/api/reminders/upload-image', {
                 method: 'POST',
                 body: fd
             });
@@ -245,7 +274,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
         setSaving(true);
         setNotice({ type: '', text: '' });
         try {
-            const res = await apiFetch('/api/reminders/config', {
+            const res = await sedeFetch('/api/reminders/config', {
                 method: 'PUT',
                 body: JSON.stringify(config)
             });
@@ -272,7 +301,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
         setSending(true);
         setNotice({ type: '', text: '' });
         try {
-            const res = await apiFetch('/api/reminders/send-now', {
+            const res = await sedeFetch('/api/reminders/send-now', {
                 method: 'POST',
                 body: JSON.stringify({
                     ...config,
@@ -321,23 +350,39 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                         Envía automáticamente la plantilla Meta a las clientas con cita para el día siguiente.
                     </p>
                 </div>
-                {tomorrowDate && (
-                    <span style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '6px 12px',
-                        borderRadius: '999px',
-                        backgroundColor: '#eef2ff',
-                        border: '1px solid #c7d2fe',
-                        color: '#3730a3',
-                        fontSize: '0.82rem',
-                        fontWeight: 700
-                    }}>
-                        <Calendar size={14} />
-                        Citas de mañana: {tomorrowDate}
-                    </span>
-                )}
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+                    {authorizedTenants.length > 0 && (
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', backgroundColor: 'white', padding: '5px 10px', borderRadius: '10px', border: '1px solid #cbd5e1' }}>
+                            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>Sede CRM:</span>
+                            <select
+                                value={selectedTenantSlug}
+                                onChange={(e) => setSelectedTenantSlug(e.target.value)}
+                                style={{ border: 'none', backgroundColor: 'transparent', fontSize: '0.84rem', fontWeight: 700, color: '#0f172a', cursor: 'pointer', outline: 'none' }}
+                            >
+                                {authorizedTenants.map((t) => (
+                                    <option key={t.slug} value={t.slug}>{t.name || t.slug}</option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
+                    {tomorrowDate && (
+                        <span style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            padding: '6px 12px',
+                            borderRadius: '999px',
+                            backgroundColor: '#eef2ff',
+                            border: '1px solid #c7d2fe',
+                            color: '#3730a3',
+                            fontSize: '0.82rem',
+                            fontWeight: 700
+                        }}>
+                            <Calendar size={14} />
+                            Citas de mañana: {tomorrowDate}
+                        </span>
+                    )}
+                </div>
             </div>
 
             {/* Config Card */}
@@ -354,7 +399,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
             }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
                     <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#1e293b' }}>
-                        Configuración de envío ({currentTenant?.name || 'Sede'})
+                        Configuración de envío ({activeTenant?.name || 'Sede'})
                     </span>
                     <button
                         type="button"

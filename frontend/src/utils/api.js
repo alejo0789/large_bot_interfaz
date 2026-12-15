@@ -45,7 +45,7 @@ export const apiFetch = async (endpoint, options = {}) => {
         headers['x-is-global'] = 'true';
     }
 
-    if (tenantSlug) {
+    if (tenantSlug && !headers['x-sede-slug']) {
         headers['x-sede-slug'] = tenantSlug;
     }
 
