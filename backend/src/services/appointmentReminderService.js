@@ -13,7 +13,8 @@ async function ensureReminderTables() {
     if (tablesReady) return;
     await dbManager.masterPool.query(`
         CREATE TABLE IF NOT EXISTS appointment_reminder_configs (
-            tenant_slug VARCHAR(120) PRIMARY KEY,
+            tenant_slug VARCHAR(120) NOT NULL,
+            reminder_type VARCHAR(30) NOT NULL DEFAULT 'agenda',
             enabled BOOLEAN NOT NULL DEFAULT FALSE,
             send_time VARCHAR(5) NOT NULL DEFAULT '18:00',
             lizto_user_id VARCHAR(120),
@@ -30,20 +31,37 @@ async function ensureReminderTables() {
             confirmation_trigger VARCHAR(120) NOT NULL DEFAULT 'confirmo',
             confirmation_message TEXT,
             confirmation_image_url TEXT,
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (tenant_slug, reminder_type)
         )
     `);
     await dbManager.masterPool.query(`
         ALTER TABLE appointment_reminder_configs
+        ADD COLUMN IF NOT EXISTS reminder_type VARCHAR(30) NOT NULL DEFAULT 'agenda',
         ADD COLUMN IF NOT EXISTS confirmation_enabled BOOLEAN NOT NULL DEFAULT FALSE,
         ADD COLUMN IF NOT EXISTS confirmation_trigger VARCHAR(120) NOT NULL DEFAULT 'confirmo',
         ADD COLUMN IF NOT EXISTS confirmation_message TEXT,
         ADD COLUMN IF NOT EXISTS confirmation_image_url TEXT
     `);
     await dbManager.masterPool.query(`
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'appointment_reminder_configs_pkey'
+                  AND conrelid = 'appointment_reminder_configs'::regclass
+                  AND array_length(conkey, 1) = 1
+            ) THEN
+                ALTER TABLE appointment_reminder_configs DROP CONSTRAINT appointment_reminder_configs_pkey;
+                ALTER TABLE appointment_reminder_configs ADD PRIMARY KEY (tenant_slug, reminder_type);
+            END IF;
+        END $$;
+    `);
+    await dbManager.masterPool.query(`
         CREATE TABLE IF NOT EXISTS appointment_reminder_logs (
             id SERIAL PRIMARY KEY,
             tenant_slug VARCHAR(120) NOT NULL,
+            reminder_type VARCHAR(30) NOT NULL DEFAULT 'agenda',
             target_date VARCHAR(10) NOT NULL,
             reservation_id VARCHAR(80) NOT NULL,
             customer_phone VARCHAR(40),
@@ -52,14 +70,42 @@ async function ensureReminderTables() {
             error TEXT,
             sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             confirmed_at TIMESTAMPTZ,
-            UNIQUE (tenant_slug, target_date, reservation_id)
+            UNIQUE (tenant_slug, reminder_type, target_date, reservation_id)
         )
     `);
     await dbManager.masterPool.query(`
         ALTER TABLE appointment_reminder_logs
+        ADD COLUMN IF NOT EXISTS reminder_type VARCHAR(30) NOT NULL DEFAULT 'agenda',
         ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMPTZ
     `);
+    await dbManager.masterPool.query(`
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'appointment_reminder_logs_tenant_slug_target_date_reservation_id_key'
+                  AND conrelid = 'appointment_reminder_logs'::regclass
+            ) THEN
+                ALTER TABLE appointment_reminder_logs DROP CONSTRAINT appointment_reminder_logs_tenant_slug_target_date_reservation_id_key;
+            END IF;
+        END $$;
+    `);
+    await dbManager.masterPool.query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_appointment_reminder_logs_unique
+        ON appointment_reminder_logs (tenant_slug, reminder_type, target_date, reservation_id)
+    `);
     tablesReady = true;
+}
+
+function normalizeReminderType(t) {
+    return t === 'post_care' ? 'post_care' : 'agenda';
+}
+
+function getTargetDateForType(reminderType = 'agenda', now = new Date()) {
+    if (normalizeReminderType(reminderType) === 'post_care') {
+        return getTodayColombiaDateAndTime(now).dateStr;
+    }
+    return getTomorrowColombiaDateStr(now);
 }
 
 function getTodayColombiaDateAndTime(now = new Date()) {
@@ -106,16 +152,18 @@ function normalizeWaPhone(raw) {
     return digits;
 }
 
-async function getConfig(tenantSlug) {
+async function getConfig(tenantSlug, reminderType = 'agenda') {
     await ensureReminderTables();
+    const rType = normalizeReminderType(reminderType);
     const { rows } = await dbManager.masterPool.query(
-        'SELECT * FROM appointment_reminder_configs WHERE tenant_slug = $1',
-        [tenantSlug]
+        'SELECT * FROM appointment_reminder_configs WHERE tenant_slug = $1 AND reminder_type = $2',
+        [tenantSlug, rType]
     );
     return rows[0] || {
         tenant_slug: tenantSlug,
+        reminder_type: rType,
         enabled: false,
-        send_time: '18:00',
+        send_time: rType === 'post_care' ? '20:00' : '18:00',
         lizto_user_id: null,
         lizto_location_id: '',
         template_name: '',
@@ -133,13 +181,14 @@ async function getConfig(tenantSlug) {
     };
 }
 
-async function upsertConfig(tenantSlug, payload, userId = null) {
+async function upsertConfig(tenantSlug, payload, userId = null, reminderType = null) {
     await ensureReminderTables();
-    const existing = await getConfig(tenantSlug);
+    const rType = normalizeReminderType(reminderType || payload?.reminder_type);
+    const existing = await getConfig(tenantSlug, rType);
     const enabled = payload.enabled !== undefined ? Boolean(payload.enabled) : Boolean(existing.enabled);
     const sendTime = /^\d{2}:\d{2}$/.test(String(payload.send_time || ''))
         ? String(payload.send_time)
-        : (existing.send_time || '18:00');
+        : (existing.send_time || (rType === 'post_care' ? '20:00' : '18:00'));
     const liztoLocationId = payload.lizto_location_id !== undefined
         ? String(payload.lizto_location_id || '').trim()
         : (existing.lizto_location_id || '');
@@ -169,12 +218,12 @@ async function upsertConfig(tenantSlug, payload, userId = null) {
 
     const { rows } = await dbManager.masterPool.query(
         `INSERT INTO appointment_reminder_configs (
-            tenant_slug, enabled, send_time, lizto_user_id, lizto_location_id,
+            tenant_slug, reminder_type, enabled, send_time, lizto_user_id, lizto_location_id,
             template_name, template_language, variable_mapping,
             confirmation_enabled, confirmation_trigger, confirmation_message, confirmation_image_url, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, NOW())
-        ON CONFLICT (tenant_slug) DO UPDATE SET
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, NOW())
+        ON CONFLICT (tenant_slug, reminder_type) DO UPDATE SET
             enabled = EXCLUDED.enabled,
             send_time = EXCLUDED.send_time,
             lizto_user_id = COALESCE(EXCLUDED.lizto_user_id, appointment_reminder_configs.lizto_user_id),
@@ -186,12 +235,13 @@ async function upsertConfig(tenantSlug, payload, userId = null) {
             confirmation_trigger = EXCLUDED.confirmation_trigger,
             confirmation_message = EXCLUDED.confirmation_message,
             confirmation_image_url = EXCLUDED.confirmation_image_url,
-            last_sent_date = CASE WHEN $13 THEN NULL ELSE appointment_reminder_configs.last_sent_date END,
-            last_error = CASE WHEN $13 THEN NULL ELSE appointment_reminder_configs.last_error END,
+            last_sent_date = CASE WHEN $14 THEN NULL ELSE appointment_reminder_configs.last_sent_date END,
+            last_error = CASE WHEN $14 THEN NULL ELSE appointment_reminder_configs.last_error END,
             updated_at = NOW()
         RETURNING *`,
         [
             tenantSlug,
+            rType,
             enabled,
             sendTime,
             liztoUserId,
@@ -359,8 +409,9 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
         throw new Error('Esta sede no tiene activa la API Oficial de WhatsApp.');
     }
 
+    const rType = normalizeReminderType(config?.reminder_type);
     const { dateStr: todayStr } = getTodayColombiaDateAndTime();
-    const targetDate = getTomorrowColombiaDateStr();
+    const targetDate = getTargetDateForType(rType);
     const liztoResp = await fetchAppointmentsForTenant(tenant.slug, config, targetDate);
     const sedeName = liztoResp?.location_name || tenant.name || tenant.slug;
     const allItems = Array.isArray(liztoResp?.items) ? liztoResp.items : [];
@@ -393,11 +444,11 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
             sedeName
         );
         await dbManager.masterPool.query(
-            `INSERT INTO appointment_reminder_logs (tenant_slug, target_date, reservation_id, customer_phone, customer_name, status, confirmed_at, sent_at)
-             VALUES ($1, $2, $3, $4, $5, 'sent', NULL, NOW())
-             ON CONFLICT (tenant_slug, target_date, reservation_id)
+            `INSERT INTO appointment_reminder_logs (tenant_slug, reminder_type, target_date, reservation_id, customer_phone, customer_name, status, confirmed_at, sent_at)
+             VALUES ($1, $2, $3, $4, $5, $6, 'sent', NULL, NOW())
+             ON CONFLICT (tenant_slug, reminder_type, target_date, reservation_id)
              DO UPDATE SET customer_phone = EXCLUDED.customer_phone, status = 'sent', confirmed_at = NULL, error = NULL, sent_at = NOW()`,
-            [tenant.slug, targetDate, `TEST-${cleanTestPhone}`, cleanTestPhone, sampleAppt.customer_name || 'Prueba']
+            [tenant.slug, rType, targetDate, `TEST-${cleanTestPhone}`, cleanTestPhone, sampleAppt.customer_name || 'Prueba']
         );
         return {
             target_date: targetDate,
@@ -414,8 +465,8 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
     const tenantPool = await dbManager.getPool(tenant.id, tenant.db_url || tenant.db_connection_string);
     const { rows: alreadyRows } = await dbManager.masterPool.query(
         `SELECT reservation_id FROM appointment_reminder_logs
-         WHERE tenant_slug = $1 AND target_date = $2 AND status = 'sent'`,
-        [tenant.slug, targetDate]
+         WHERE tenant_slug = $1 AND reminder_type = $2 AND target_date = $3 AND status = 'sent'`,
+        [tenant.slug, rType, targetDate]
     );
     const alreadySentIds = new Set(alreadyRows.map((r) => String(r.reservation_id)));
 
@@ -451,10 +502,10 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
             sent++;
 
             await dbManager.masterPool.query(
-                `INSERT INTO appointment_reminder_logs (tenant_slug, target_date, reservation_id, customer_phone, customer_name, status)
-                 VALUES ($1, $2, $3, $4, $5, 'sent')
-                 ON CONFLICT (tenant_slug, target_date, reservation_id) DO UPDATE SET status = 'sent', error = NULL, sent_at = NOW()`,
-                [tenant.slug, targetDate, resId, phone, appt.customer_name || 'Cliente']
+                `INSERT INTO appointment_reminder_logs (tenant_slug, reminder_type, target_date, reservation_id, customer_phone, customer_name, status)
+                 VALUES ($1, $2, $3, $4, $5, $6, 'sent')
+                 ON CONFLICT (tenant_slug, reminder_type, target_date, reservation_id) DO UPDATE SET status = 'sent', error = NULL, sent_at = NOW()`,
+                [tenant.slug, rType, targetDate, resId, phone, appt.customer_name || 'Cliente']
             );
 
             await tenantContext.run({ tenant, db: tenantPool }, async () => {
@@ -475,10 +526,10 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
             failed++;
             errors.push({ customer: appt.customer_name, phone, error: err.message });
             await dbManager.masterPool.query(
-                `INSERT INTO appointment_reminder_logs (tenant_slug, target_date, reservation_id, customer_phone, customer_name, status, error)
-                 VALUES ($1, $2, $3, $4, $5, 'failed', $6)
-                 ON CONFLICT (tenant_slug, target_date, reservation_id) DO UPDATE SET status = 'failed', error = EXCLUDED.error, sent_at = NOW()`,
-                [tenant.slug, targetDate, resId, phone, appt.customer_name || 'Cliente', String(err.message).slice(0, 400)]
+                `INSERT INTO appointment_reminder_logs (tenant_slug, reminder_type, target_date, reservation_id, customer_phone, customer_name, status, error)
+                 VALUES ($1, $2, $3, $4, $5, $6, 'failed', $7)
+                 ON CONFLICT (tenant_slug, reminder_type, target_date, reservation_id) DO UPDATE SET status = 'failed', error = EXCLUDED.error, sent_at = NOW()`,
+                [tenant.slug, rType, targetDate, resId, phone, appt.customer_name || 'Cliente', String(err.message).slice(0, 400)]
             ).catch(() => {});
         }
     }
@@ -487,8 +538,8 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
         await dbManager.masterPool.query(
             `UPDATE appointment_reminder_configs
              SET last_sent_date = $1, last_sent_at = NOW(), last_sent_count = $2, last_failed_count = $3, last_error = $4, updated_at = NOW()
-             WHERE tenant_slug = $5`,
-            [todayStr, sent, failed, errors[0]?.error || null, tenant.slug]
+             WHERE tenant_slug = $5 AND reminder_type = $6`,
+            [todayStr, sent, failed, errors[0]?.error || null, tenant.slug, rType]
         );
     }
 
@@ -507,7 +558,27 @@ async function handleIncomingConfirmation({ tenant, tenantPool, phone, messageTe
     if (!tenant?.slug || !phone || !messageText) return false;
     await ensureReminderTables();
 
-    const config = await getConfig(tenant.slug);
+    const cleanPhone = normalizeWaPhone(phone);
+    const last10 = cleanPhone.slice(-10);
+    if (!last10) return false;
+
+    const { rows } = await dbManager.masterPool.query(
+        `SELECT id, reminder_type, customer_phone, customer_name
+         FROM appointment_reminder_logs
+         WHERE tenant_slug = $1
+           AND status = 'sent'
+           AND confirmed_at IS NULL
+           AND sent_at >= NOW() - INTERVAL '48 hours'
+           AND RIGHT(REGEXP_REPLACE(COALESCE(customer_phone, ''), '\\D', '', 'g'), 10) = $2
+         ORDER BY sent_at DESC
+         LIMIT 1`,
+        [tenant.slug, last10]
+    );
+
+    const logRow = rows[0];
+    if (!logRow) return false;
+
+    const config = await getConfig(tenant.slug, logRow.reminder_type || 'agenda');
     if (!config?.confirmation_enabled) return false;
     if (!config.confirmation_message && !config.confirmation_image_url) return false;
 
@@ -525,26 +596,6 @@ async function handleIncomingConfirmation({ tenant, tenantPool, phone, messageTe
 
     const matches = triggerWords.some((w) => normalizedMsg === w || normalizedMsg.includes(w));
     if (!matches) return false;
-
-    const cleanPhone = normalizeWaPhone(phone);
-    const last10 = cleanPhone.slice(-10);
-    if (!last10) return false;
-
-    const { rows } = await dbManager.masterPool.query(
-        `SELECT id, customer_phone, customer_name
-         FROM appointment_reminder_logs
-         WHERE tenant_slug = $1
-           AND status = 'sent'
-           AND confirmed_at IS NULL
-           AND sent_at >= NOW() - INTERVAL '48 hours'
-           AND RIGHT(REGEXP_REPLACE(COALESCE(customer_phone, ''), '\\D', '', 'g'), 10) = $2
-         ORDER BY sent_at DESC
-         LIMIT 1`,
-        [tenant.slug, last10]
-    );
-
-    const logRow = rows[0];
-    if (!logRow) return false;
 
     await dbManager.masterPool.query(
         'UPDATE appointment_reminder_logs SET confirmed_at = NOW() WHERE id = $1',
@@ -608,6 +659,8 @@ module.exports = {
     ensureReminderTables,
     getTodayColombiaDateAndTime,
     getTomorrowColombiaDateStr,
+    getTargetDateForType,
+    normalizeReminderType,
     getConfig,
     upsertConfig,
     fetchAppointmentsForTenant,

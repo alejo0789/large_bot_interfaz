@@ -19,9 +19,11 @@ function getUserId(req) {
 
 router.get('/config', async (req, res) => {
     try {
-        const config = await svc.getConfig(getTenantSlug(req));
+        const reminderType = svc.normalizeReminderType(req.query.type);
+        const config = await svc.getConfig(getTenantSlug(req), reminderType);
         return res.json({
             config,
+            target_date: svc.getTargetDateForType(reminderType),
             tomorrow_date: svc.getTomorrowColombiaDateStr()
         });
     } catch (err) {
@@ -31,7 +33,8 @@ router.get('/config', async (req, res) => {
 
 router.put('/config', async (req, res) => {
     try {
-        const config = await svc.upsertConfig(getTenantSlug(req), req.body || {}, getUserId(req));
+        const reminderType = svc.normalizeReminderType(req.body?.reminder_type || req.query.type);
+        const config = await svc.upsertConfig(getTenantSlug(req), req.body || {}, getUserId(req), reminderType);
         return res.json({ ok: true, config });
     } catch (err) {
         return res.status(500).json({ error: err.message });
@@ -41,8 +44,9 @@ router.put('/config', async (req, res) => {
 router.get('/preview', async (req, res) => {
     try {
         const tenantSlug = getTenantSlug(req);
-        const saved = await svc.getConfig(tenantSlug);
-        const targetDate = req.query.date || svc.getTomorrowColombiaDateStr();
+        const reminderType = svc.normalizeReminderType(req.query.type);
+        const saved = await svc.getConfig(tenantSlug, reminderType);
+        const targetDate = req.query.date || svc.getTargetDateForType(reminderType);
         const cfg = {
             ...saved,
             lizto_location_id: req.query.location_id !== undefined ? String(req.query.location_id) : saved.lizto_location_id,
@@ -61,10 +65,12 @@ router.post('/send-now', async (req, res) => {
         if (!tenant) {
             return res.status(400).json({ error: 'Sede no resuelta.' });
         }
-        const saved = await svc.getConfig(tenant.slug);
+        const reminderType = svc.normalizeReminderType(req.body?.reminder_type || req.query.type);
+        const saved = await svc.getConfig(tenant.slug, reminderType);
         const cfg = {
             ...saved,
             ...(req.body || {}),
+            reminder_type: reminderType,
             lizto_user_id: getUserId(req) || saved.lizto_user_id
         };
         const isTest = Boolean(req.body?.test_phone);
@@ -94,7 +100,8 @@ router.post('/upload-image', upload.single('image'), async (req, res) => {
         const baseUrl = String(envBase || (host ? `${proto}://${host}` : config.publicUrl)).replace(/\/+$/, '');
         const imageUrl = `${baseUrl}/uploads/${relativePath}`;
 
-        await svc.upsertConfig(getTenantSlug(req), { confirmation_image_url: imageUrl }, getUserId(req));
+        const reminderType = svc.normalizeReminderType(req.query.type || req.body?.reminder_type);
+        await svc.upsertConfig(getTenantSlug(req), { confirmation_image_url: imageUrl }, getUserId(req), reminderType);
         return res.json({ ok: true, image_url: imageUrl });
     } catch (err) {
         return res.status(500).json({ error: err.message });

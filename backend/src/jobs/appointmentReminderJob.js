@@ -46,8 +46,8 @@ async function runAppointmentReminders() {
                 await dbManager.masterPool.query(
                     `UPDATE appointment_reminder_configs
                      SET last_error = $1, last_sent_date = $2, updated_at = NOW()
-                     WHERE tenant_slug = $3`,
-                    [String(err.message || 'Error').slice(0, 500), dateStr, row.slug]
+                     WHERE tenant_slug = $3 AND reminder_type = $4`,
+                    [String(err.message || 'Error').slice(0, 500), dateStr, row.slug, row.reminder_type || 'agenda']
                 ).catch(() => {});
             }
         }

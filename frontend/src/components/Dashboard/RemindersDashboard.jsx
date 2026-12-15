@@ -89,6 +89,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
         }
         return apiFetch(endpoint, { ...options, headers });
     };
+    const [reminderType, setReminderType] = useState('agenda'); // 'agenda' (mañana) | 'post_care' (hoy)
     const [config, setConfig] = useState({
         enabled: false,
         send_time: '18:00',
@@ -127,7 +128,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
         (async () => {
             try {
                 const [cfgRes, locRes, tplRes] = await Promise.all([
-                    sedeFetch('/api/reminders/config'),
+                    sedeFetch(`/api/reminders/config?type=${reminderType}`),
                     sedeFetch('/api/lizto/status'),
                     sedeFetch('/api/wa-templates')
                 ]);
@@ -149,11 +150,11 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
 
                 if (!cancelled && cfgRes.ok) {
                     const cfgJson = await cfgRes.json();
-                    if (cfgJson.tomorrow_date) setTomorrowDate(cfgJson.tomorrow_date);
+                    if (cfgJson.target_date || cfgJson.tomorrow_date) setTomorrowDate(cfgJson.target_date || cfgJson.tomorrow_date);
                     if (cfgJson.config) {
                         setConfig({
                             enabled: false,
-                            send_time: '18:00',
+                            send_time: reminderType === 'post_care' ? '20:00' : '18:00',
                             template_name: '',
                             template_language: 'es',
                             variable_mapping: { '1': 'first_name', '2': 'time_12h', '3': 'service_name' },
@@ -162,6 +163,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                             confirmation_message: '',
                             confirmation_image_url: '',
                             ...cfgJson.config,
+                            reminder_type: reminderType,
                             lizto_location_id: cfgJson.config.lizto_location_id || loadedLocId || ''
                         });
                     }
@@ -169,13 +171,13 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
             } catch (_) {}
         })();
         return () => { cancelled = true; };
-    }, [selectedTenantSlug]);
+    }, [selectedTenantSlug, reminderType]);
 
     const fetchPreviewAppointments = async (overrideLocId = config.lizto_location_id) => {
         setLoadingAppts(true);
         setApptsError('');
         try {
-            const params = new URLSearchParams();
+            const params = new URLSearchParams({ type: reminderType });
             if (overrideLocId) params.set('location_id', String(overrideLocId));
             const res = await sedeFetch(`/api/reminders/preview?${params.toString()}`);
             const json = await res.json();
@@ -194,7 +196,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
         if (!selectedTenantSlug) return;
         if (!config.lizto_location_id && locations.length > 0) return;
         fetchPreviewAppointments(config.lizto_location_id);
-    }, [selectedTenantSlug, config.lizto_location_id]);
+    }, [selectedTenantSlug, reminderType, config.lizto_location_id]);
 
     const selectedTemplate = useMemo(
         () => templates.find((t) => t.name === config.template_name) || null,
@@ -254,7 +256,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
         try {
             const fd = new FormData();
             fd.append('image', file);
-            const res = await sedeFetch('/api/reminders/upload-image', {
+            const res = await sedeFetch(`/api/reminders/upload-image?type=${reminderType}`, {
                 method: 'POST',
                 body: fd
             });
@@ -276,7 +278,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
         try {
             const res = await sedeFetch('/api/reminders/config', {
                 method: 'PUT',
-                body: JSON.stringify(config)
+                body: JSON.stringify({ ...config, reminder_type: reminderType })
             });
             const json = await res.json();
             if (!res.ok) throw new Error(json.error || 'No se pudo guardar');
@@ -305,6 +307,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                 method: 'POST',
                 body: JSON.stringify({
                     ...config,
+                    reminder_type: reminderType,
                     ...(isTest ? { test_phone: testPhone.trim() } : {})
                 })
             });
@@ -347,7 +350,9 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                         Recordatorios de Agenda (Lizto)
                     </h1>
                     <p style={{ color: '#64748b', margin: '3px 0 0 0', fontSize: '0.84rem' }}>
-                        Envía automáticamente la plantilla Meta a las clientas con cita para el día siguiente.
+                        {reminderType === 'post_care'
+                            ? 'Envía automáticamente la plantilla de post-cuidado a las clientas que tuvieron cita hoy.'
+                            : 'Envía automáticamente la plantilla Meta a las clientas con cita para el día siguiente.'}
                     </p>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
@@ -379,10 +384,46 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                             fontWeight: 700
                         }}>
                             <Calendar size={14} />
-                            Citas de mañana: {tomorrowDate}
+                            {reminderType === 'post_care' ? `Citas de hoy: ${tomorrowDate}` : `Citas de mañana: ${tomorrowDate}`}
                         </span>
                     )}
                 </div>
+            </div>
+
+            {/* Selector de tipo de recordatorio */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', flexShrink: 0 }}>
+                <button
+                    type="button"
+                    onClick={() => setReminderType('agenda')}
+                    style={{
+                        padding: '8px 16px',
+                        borderRadius: '10px',
+                        border: `1px solid ${reminderType === 'agenda' ? '#10b981' : '#cbd5e1'}`,
+                        backgroundColor: reminderType === 'agenda' ? '#ecfdf5' : 'white',
+                        color: reminderType === 'agenda' ? '#065f46' : '#475569',
+                        fontSize: '0.84rem',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                    }}
+                >
+                    📅 Recordatorio Agenda (mañana)
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setReminderType('post_care')}
+                    style={{
+                        padding: '8px 16px',
+                        borderRadius: '10px',
+                        border: `1px solid ${reminderType === 'post_care' ? '#6366f1' : '#cbd5e1'}`,
+                        backgroundColor: reminderType === 'post_care' ? '#eef2ff' : 'white',
+                        color: reminderType === 'post_care' ? '#3730a3' : '#475569',
+                        fontSize: '0.84rem',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                    }}
+                >
+                    ✨ Recordatorio Post-cuidado (hoy)
+                </button>
             </div>
 
             {/* Config Card */}
@@ -862,7 +903,9 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                         <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#1e293b' }}>
-                            Clientas agendadas para mañana ({appointments.length})
+                            {reminderType === 'post_care'
+                                ? `Clientas atendidas hoy (${appointments.length})`
+                                : `Clientas agendadas para mañana (${appointments.length})`}
                         </span>
                         <span style={{ fontSize: '0.76rem', fontWeight: 600, padding: '2px 8px', borderRadius: '999px', backgroundColor: '#dcfce7', color: '#166534' }}>
                             Con WhatsApp: {withPhoneCount}
@@ -918,7 +961,9 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                                 ) : appointments.length === 0 ? (
                                     <tr>
                                         <td colSpan={4} style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontSize: '0.85rem' }}>
-                                            No hay citas agendadas en Lizto para mañana.
+                                            {reminderType === 'post_care'
+                                                ? 'No hay citas registradas en Lizto para hoy.'
+                                                : 'No hay citas agendadas en Lizto para mañana.'}
                                         </td>
                                     </tr>
                                 ) : (
