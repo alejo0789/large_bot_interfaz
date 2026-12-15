@@ -34,6 +34,63 @@ async function ensureCredentialsTable() {
     tableReady = true;
 }
 
+let mappingsTableReady = false;
+async function ensureMappingsTable() {
+    if (mappingsTableReady) return;
+    await dbManager.masterPool.query(`
+        CREATE TABLE IF NOT EXISTS lizto_tenant_mappings (
+            tenant_slug VARCHAR(120) PRIMARY KEY,
+            lizto_location_id INTEGER NOT NULL,
+            lizto_location_name VARCHAR(255),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    `);
+    mappingsTableReady = true;
+}
+
+function normalizeMatchText(s) {
+    return String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[_.-]+/g, ' ')
+        .trim();
+}
+
+async function resolveDefaultLocationForTenant(locations, tenantSlug, tenantName, fallbackId) {
+    if (!Array.isArray(locations) || locations.length === 0) return fallbackId || null;
+    try {
+        await ensureMappingsTable();
+        const { rows } = await dbManager.masterPool.query(
+            'SELECT lizto_location_id FROM lizto_tenant_mappings WHERE tenant_slug = $1 LIMIT 1',
+            [String(tenantSlug)]
+        );
+        if (rows[0]?.lizto_location_id) {
+            const savedLoc = locations.find((l) => Number(l.id) === Number(rows[0].lizto_location_id));
+            if (savedLoc) return savedLoc.id;
+        }
+    } catch (_) {}
+
+    const slugNorm = normalizeMatchText(tenantSlug);
+    const nameNorm = normalizeMatchText(tenantName);
+    const stopWords = new Set(['sede', 'large', 'ventas', 'paula', 'clientes', 'finales', 'de', 'la', 'el', 'los']);
+    const tokens = `${nameNorm} ${slugNorm}`
+        .replace(/[0-9]+/g, ' ')
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 4 && !stopWords.has(t));
+
+    if (tokens.length > 0) {
+        const matched = locations.find((loc) => {
+            const lName = normalizeMatchText(loc.name);
+            return tokens.some((tok) => lName.includes(tok));
+        });
+        if (matched) return matched.id;
+    }
+
+    return fallbackId || locations[0].id;
+}
+
 function encryptPassword(plainText) {
     const iv = crypto.randomBytes(12);
     const cipher = crypto.createCipheriv('aes-256-gcm', ENC_KEY, iv);
@@ -260,6 +317,15 @@ router.get('/status', async (req, res) => {
             } catch (cfgErr) {
                 console.warn('⚠️ No se pudo leer /api/config del microservicio Lizto:', cfgErr.message);
             }
+        }
+
+        if (configData && Array.isArray(configData.locations) && configData.locations.length > 0) {
+            configData.default_location_id = await resolveDefaultLocationForTenant(
+                configData.locations,
+                scope.tenantSlug,
+                req.tenant?.name,
+                configData.default_location_id
+            );
         }
 
         return res.json({
@@ -583,6 +649,56 @@ router.get('/calendar/appointments', async (req, res) => {
         return res.json(result.resp.data);
     } catch (err) {
         return handleAxiosError(res, err);
+    }
+});
+
+// GET /api/lizto/tenant-mappings
+router.get('/tenant-mappings', async (req, res) => {
+    try {
+        await ensureMappingsTable();
+        const { rows } = await dbManager.masterPool.query(
+            'SELECT tenant_slug, lizto_location_id, lizto_location_name, updated_at FROM lizto_tenant_mappings ORDER BY tenant_slug'
+        );
+        return res.json({ mappings: rows });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// PUT /api/lizto/tenant-mappings
+router.put('/tenant-mappings', async (req, res) => {
+    try {
+        await ensureMappingsTable();
+        const list = Array.isArray(req.body?.mappings)
+            ? req.body.mappings
+            : (req.body?.tenant_slug ? [req.body] : []);
+
+        for (const item of list) {
+            const slug = String(item?.tenant_slug || '').trim();
+            const locId = item?.lizto_location_id ? parseInt(item.lizto_location_id, 10) : null;
+            const locName = item?.lizto_location_name ? String(item.lizto_location_name).trim() : null;
+            if (!slug) continue;
+            if (!locId) {
+                await dbManager.masterPool.query('DELETE FROM lizto_tenant_mappings WHERE tenant_slug = $1', [slug]);
+            } else {
+                await dbManager.masterPool.query(
+                    `INSERT INTO lizto_tenant_mappings (tenant_slug, lizto_location_id, lizto_location_name, updated_at)
+                     VALUES ($1, $2, $3, NOW())
+                     ON CONFLICT (tenant_slug) DO UPDATE SET
+                        lizto_location_id = EXCLUDED.lizto_location_id,
+                        lizto_location_name = EXCLUDED.lizto_location_name,
+                        updated_at = NOW()`,
+                    [slug, locId, locName]
+                );
+            }
+        }
+
+        const { rows } = await dbManager.masterPool.query(
+            'SELECT tenant_slug, lizto_location_id, lizto_location_name, updated_at FROM lizto_tenant_mappings ORDER BY tenant_slug'
+        );
+        return res.json({ ok: true, mappings: rows });
+    } catch (err) {
+        return res.status(500).json({ error: err.message });
     }
 });
 

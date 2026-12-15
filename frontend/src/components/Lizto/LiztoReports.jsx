@@ -16,10 +16,12 @@ import {
     Building2,
     MessageSquare,
     Send,
-    X
+    X,
+    Link2
 } from 'lucide-react';
 import apiFetch from '../../utils/api';
 import { useTenant } from '../../hooks/useTenant';
+import { useAuth } from '../../hooks/useAuth';
 import './LiztoReports.css';
 
 const fmtMoney = (val) =>
@@ -98,6 +100,62 @@ const LiztoReports = ({ isMobile, onOpenConversation, onSendTemplate }) => {
     // Messages
     const [errorMsg, setErrorMsg] = useState('');
     const [infoMsg, setInfoMsg] = useState('');
+
+    // Lizto <-> CRM sede mapping modal
+    const { user } = useAuth();
+    const [showMappingModal, setShowMappingModal] = useState(false);
+    const [mappingDraft, setMappingDraft] = useState({});
+    const [savingMappings, setSavingMappings] = useState(false);
+
+    const authorizedTenants = useMemo(() => {
+        if (Array.isArray(user?.tenants) && user.tenants.length > 0) return user.tenants;
+        return currentTenant ? [currentTenant] : [];
+    }, [user, currentTenant]);
+
+    const openMappingModal = async () => {
+        setShowMappingModal(true);
+        try {
+            const res = await apiFetch('/api/lizto/tenant-mappings');
+            if (res.ok) {
+                const json = await res.json();
+                const mapObj = {};
+                (json.mappings || []).forEach((m) => {
+                    mapObj[m.tenant_slug] = String(m.lizto_location_id || '');
+                });
+                setMappingDraft(mapObj);
+            }
+        } catch (_) {}
+    };
+
+    const handleSaveMappings = async () => {
+        setSavingMappings(true);
+        try {
+            const payload = authorizedTenants.map((t) => {
+                const locId = mappingDraft[t.slug] ? Number(mappingDraft[t.slug]) : null;
+                const locObj = locId ? locations.find((l) => Number(l.id) === locId) : null;
+                return {
+                    tenant_slug: t.slug,
+                    lizto_location_id: locId,
+                    lizto_location_name: locObj?.name || null
+                };
+            });
+            const res = await apiFetch('/api/lizto/tenant-mappings', {
+                method: 'PUT',
+                body: JSON.stringify({ mappings: payload })
+            });
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || 'No se pudieron guardar los vínculos');
+            if (tenantSlug && mappingDraft[tenantSlug]) {
+                setLocationId(String(mappingDraft[tenantSlug]));
+            }
+            setInfoMsg('Vínculos entre sedes del CRM y Lizto guardados.');
+            setShowMappingModal(false);
+        } catch (err) {
+            setErrorMsg(err.message);
+        } finally {
+            setSavingMappings(false);
+        }
+    };
 
     const loadStaff = useCallback(async (locId, refresh = false) => {
         if (!locId) return;
@@ -527,6 +585,15 @@ const LiztoReports = ({ isMobile, onOpenConversation, onSendTemplate }) => {
                                 <span className="lizto-badge lizto-badge-muted" title="Cuenta Lizto conectada">
                                     {connectedEmail}
                                 </span>
+                                <button
+                                    type="button"
+                                    className="lizto-btn lizto-btn-outline lizto-btn-sm"
+                                    onClick={openMappingModal}
+                                    title="Vincular sedes de Lizto con sedes del CRM"
+                                >
+                                    <Link2 size={14} />
+                                    {!isMobile && 'Vincular a CRM'}
+                                </button>
                                 <button
                                     type="button"
                                     className="lizto-btn lizto-btn-outline lizto-btn-sm"
@@ -1187,6 +1254,94 @@ const LiztoReports = ({ isMobile, onOpenConversation, onSendTemplate }) => {
                     </>
                 )}
             </div>
+
+            {showMappingModal && (
+                <div style={{
+                    position: 'fixed',
+                    inset: 0,
+                    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    zIndex: 9999,
+                    padding: '16px'
+                }}>
+                    <div style={{
+                        backgroundColor: 'white',
+                        borderRadius: '14px',
+                        width: '100%',
+                        maxWidth: '580px',
+                        maxHeight: '85vh',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        boxShadow: '0 20px 45px rgba(15, 23, 42, 0.25)',
+                        overflow: 'hidden'
+                    }}>
+                        <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div>
+                                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <Link2 size={18} color="#4f46e5" />
+                                    Vincular sedes de Lizto con el CRM
+                                </h3>
+                                <p style={{ margin: '3px 0 0', fontSize: '0.8rem', color: '#64748b' }}>
+                                    Asocia cada sede del CRM con su sede en Lizto para que al agendar o consultar ya quede seleccionada por defecto.
+                                </p>
+                            </div>
+                            <button type="button" onClick={() => setShowMappingModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        <div style={{ padding: '16px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                            {authorizedTenants.map((t) => (
+                                <div key={t.slug} style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: 'minmax(150px, 1fr) minmax(200px, 1.3fr)',
+                                    gap: '10px',
+                                    alignItems: 'center',
+                                    padding: '8px 10px',
+                                    borderRadius: '8px',
+                                    backgroundColor: '#f8fafc',
+                                    border: '1px solid #e2e8f0'
+                                }}>
+                                    <div>
+                                        <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#1e293b' }}>{t.name || t.slug}</div>
+                                        <div style={{ fontSize: '0.72rem', color: '#64748b' }}>{t.slug}</div>
+                                    </div>
+                                    <select
+                                        value={mappingDraft[t.slug] || ''}
+                                        onChange={(e) => setMappingDraft((prev) => ({ ...prev, [t.slug]: e.target.value }))}
+                                        style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.82rem', backgroundColor: 'white' }}
+                                    >
+                                        <option value="">-- Automático / Sin vincular --</option>
+                                        {locations.map((loc) => (
+                                            <option key={loc.id} value={String(loc.id)}>{loc.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                            ))}
+                        </div>
+
+                        <div style={{ padding: '12px 20px', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'flex-end', gap: '10px', backgroundColor: '#f8fafc' }}>
+                            <button
+                                type="button"
+                                className="lizto-btn lizto-btn-outline lizto-btn-sm"
+                                onClick={() => setShowMappingModal(false)}
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                className="lizto-btn lizto-btn-primary lizto-btn-sm"
+                                onClick={handleSaveMappings}
+                                disabled={savingMappings}
+                            >
+                                {savingMappings ? 'Guardando...' : 'Guardar vínculos'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };
