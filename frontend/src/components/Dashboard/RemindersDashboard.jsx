@@ -327,15 +327,46 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                     <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#1e293b' }}>
                         Configuración de envío ({currentTenant?.name || 'Sede'})
                     </span>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.84rem', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
-                        <input
-                            type="checkbox"
-                            checked={Boolean(config.enabled)}
-                            onChange={(e) => setConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
-                        />
-                        Envío automático diario activo
-                    </label>
+                    <button
+                        type="button"
+                        onClick={() => setConfig((prev) => ({ ...prev, enabled: !prev.enabled }))}
+                        style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            padding: '6px 14px',
+                            borderRadius: '999px',
+                            fontSize: '0.82rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            border: `1px solid ${config.enabled ? '#34d399' : '#fbbf24'}`,
+                            backgroundColor: config.enabled ? '#ecfdf5' : '#fffbeb',
+                            color: config.enabled ? '#065f46' : '#92400e',
+                            transition: 'all 0.15s ease'
+                        }}
+                    >
+                        <span style={{
+                            width: '10px',
+                            height: '10px',
+                            borderRadius: '50%',
+                            backgroundColor: config.enabled ? '#10b981' : '#f59e0b'
+                        }} />
+                        {config.enabled ? 'Envío automático: ACTIVO' : 'Envío automático: INACTIVO (clic para activar)'}
+                    </button>
                 </div>
+                {!config.enabled && config.template_name && (
+                    <div style={{
+                        padding: '7px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: '#fffbeb',
+                        border: '1px solid #fde68a',
+                        color: '#92400e',
+                        fontSize: '0.78rem',
+                        fontWeight: 600
+                    }}>
+                        ⚠️ El envío automático está INACTIVO. Haz clic en el botón de arriba para activarlo y luego guarda.
+                    </div>
+                )}
 
                 <div style={{
                     display: 'grid',

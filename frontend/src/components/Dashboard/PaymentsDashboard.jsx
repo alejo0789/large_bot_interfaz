@@ -643,15 +643,46 @@ const PaymentsDashboard = ({ isMobile }) => {
                                 Programar resumen diario por WhatsApp (hora Colombia)
                             </span>
                         </div>
-                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
-                            <input
-                                type="checkbox"
-                                checked={Boolean(dailyReportConfig.enabled)}
-                                onChange={(e) => setDailyReportConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
-                            />
-                            Envío automático activo
-                        </label>
+                        <button
+                            type="button"
+                            onClick={() => setDailyReportConfig((prev) => ({ ...prev, enabled: !prev.enabled }))}
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '8px',
+                                padding: '6px 14px',
+                                borderRadius: '999px',
+                                fontSize: '0.82rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                border: `1px solid ${dailyReportConfig.enabled ? '#34d399' : '#fbbf24'}`,
+                                backgroundColor: dailyReportConfig.enabled ? '#ecfdf5' : '#fffbeb',
+                                color: dailyReportConfig.enabled ? '#065f46' : '#92400e',
+                                transition: 'all 0.15s ease'
+                            }}
+                        >
+                            <span style={{
+                                width: '10px',
+                                height: '10px',
+                                borderRadius: '50%',
+                                backgroundColor: dailyReportConfig.enabled ? '#10b981' : '#f59e0b'
+                            }} />
+                            {dailyReportConfig.enabled ? 'Envío automático: ACTIVO' : 'Envío automático: INACTIVO (clic para activar)'}
+                        </button>
                     </div>
+                    {!dailyReportConfig.enabled && dailyReportConfig.recipient_phone && (
+                        <div style={{
+                            padding: '7px 12px',
+                            borderRadius: '8px',
+                            backgroundColor: '#fffbeb',
+                            border: '1px solid #fde68a',
+                            color: '#92400e',
+                            fontSize: '0.78rem',
+                            fontWeight: 600
+                        }}>
+                            ⚠️ El envío automático está INACTIVO. Haz clic en el botón de arriba para activarlo y luego guarda.
+                        </div>
+                    )}
 
                     <div style={{
                         display: 'grid',
