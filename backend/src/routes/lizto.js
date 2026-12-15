@@ -84,7 +84,17 @@ async function getSavedCredentials(userId, tenantSlug) {
          WHERE user_id = $1 AND tenant_slug = $2`,
         [userId, tenantSlug]
     );
-    return rows[0] || null;
+    if (rows[0]) return rows[0];
+
+    const fallback = await dbManager.masterPool.query(
+        `SELECT lizto_email, lizto_password_enc, updated_at
+         FROM lizto_credentials
+         WHERE user_id = $1
+         ORDER BY updated_at DESC
+         LIMIT 1`,
+        [userId]
+    );
+    return fallback.rows[0] || null;
 }
 
 async function saveCredentials(userId, tenantSlug, email, password) {
