@@ -72,6 +72,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
     const [testPhone, setTestPhone] = useState('');
     const [notice, setNotice] = useState({ type: '', text: '' });
     const [apptsError, setApptsError] = useState('');
+    const [liztoConfigured, setLiztoConfigured] = useState(true);
 
     useEffect(() => {
         let cancelled = false;
@@ -86,6 +87,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                 let loadedLocId = '';
                 if (!cancelled && locRes.ok) {
                     const locJson = await locRes.json();
+                    setLiztoConfigured(Boolean(locJson.configured));
                     const locs = locJson.locations || [];
                     setLocations(locs);
                     loadedLocId = matchTenantLocation(locs, currentTenant, locJson.default_location_id);
@@ -365,6 +367,20 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                         fontWeight: 600
                     }}>
                         ⚠️ El envío automático está INACTIVO. Haz clic en el botón de arriba para activarlo y luego guarda.
+                    </div>
+                )}
+
+                {!liztoConfigured && (
+                    <div style={{
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: '#fffbeb',
+                        border: '1px solid #fde68a',
+                        color: '#92400e',
+                        fontSize: '0.8rem',
+                        fontWeight: 600
+                    }}>
+                        ⚠️ Esta cuenta/sede aún no ha iniciado sesión en <strong>Reportes Lizto</strong>. Ingresa primero en Reportes Lizto para cargar todas tus sedes y citas.
                     </div>
                 )}
 
