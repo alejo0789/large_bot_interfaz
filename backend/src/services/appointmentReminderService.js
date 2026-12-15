@@ -278,6 +278,17 @@ async function resolveLiztoScope(tenantSlug, preferredUserId) {
         const uid = String(rows[0].user_id);
         return { userId: uid, tenantSlug: String(tenantSlug), cacheKey: `${uid}:${tenantSlug}` };
     }
+    if (preferredUserId) {
+        const userFallback = await dbManager.masterPool.query(
+            'SELECT user_id, tenant_slug FROM lizto_credentials WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 1',
+            [String(preferredUserId)]
+        );
+        if (userFallback.rows[0]) {
+            const uid = String(userFallback.rows[0].user_id);
+            const tSlug = String(userFallback.rows[0].tenant_slug);
+            return { userId: uid, tenantSlug: tSlug, cacheKey: `${uid}:${tSlug}` };
+        }
+    }
     return null;
 }
 

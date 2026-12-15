@@ -125,6 +125,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
         setAppointments([]);
         setTemplates([]);
         setNotice({ type: '', text: '' });
+        setConfig((prev) => ({ ...prev, lizto_location_id: '' }));
         (async () => {
             try {
                 const [cfgRes, locRes, tplRes] = await Promise.all([
@@ -193,8 +194,7 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
     };
 
     useEffect(() => {
-        if (!selectedTenantSlug) return;
-        if (!config.lizto_location_id && locations.length > 0) return;
+        if (!selectedTenantSlug || !config.lizto_location_id) return;
         fetchPreviewAppointments(config.lizto_location_id);
     }, [selectedTenantSlug, reminderType, config.lizto_location_id]);
 
