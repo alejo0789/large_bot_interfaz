@@ -27,11 +27,28 @@ const matchTenantLocation = (locations, tenant, fallbackId) => {
     if (!Array.isArray(locations) || locations.length === 0) return fallbackId ? String(fallbackId) : '';
     const slug = normalizeText(tenant?.slug).replace(/[_-]/g, ' ');
     const name = normalizeText(tenant?.name);
-    const match = locations.find((loc) => {
+    const exact = locations.find((loc) => {
         const lName = normalizeText(loc.name);
         return (slug && lName.includes(slug)) || (name && lName.includes(name));
     });
-    return String(match?.id || fallbackId || locations[0].id);
+    if (exact) return String(exact.id);
+
+    const stopWords = new Set(['sede', 'large', 'ventas', 'paula', 'clientes', 'finales', 'de', 'la', 'el', 'los']);
+    const tokens = `${name} ${slug}`
+        .replace(/[0-9]+/g, ' ')
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 4 && !stopWords.has(t));
+
+    if (tokens.length > 0) {
+        const tokenMatch = locations.find((loc) => {
+            const lName = normalizeText(loc.name);
+            return tokens.some((tok) => lName.includes(tok));
+        });
+        if (tokenMatch) return String(tokenMatch.id);
+    }
+
+    return String(fallbackId || locations[0].id);
 };
 
 const formatTime12h = (hm) => {
@@ -76,6 +93,9 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
 
     useEffect(() => {
         let cancelled = false;
+        setAppointments([]);
+        setTemplates([]);
+        setNotice({ type: '', text: '' });
         (async () => {
             try {
                 const [cfgRes, locRes, tplRes] = await Promise.all([
@@ -103,12 +123,19 @@ const RemindersDashboard = ({ isMobile, onOpenConversation }) => {
                     const cfgJson = await cfgRes.json();
                     if (cfgJson.tomorrow_date) setTomorrowDate(cfgJson.tomorrow_date);
                     if (cfgJson.config) {
-                        setConfig((prev) => ({
-                            ...prev,
+                        setConfig({
+                            enabled: false,
+                            send_time: '18:00',
+                            template_name: '',
+                            template_language: 'es',
+                            variable_mapping: { '1': 'first_name', '2': 'time_12h', '3': 'service_name' },
+                            confirmation_enabled: false,
+                            confirmation_trigger: 'confirmo',
+                            confirmation_message: '',
+                            confirmation_image_url: '',
                             ...cfgJson.config,
-                            lizto_location_id: cfgJson.config.lizto_location_id || loadedLocId || prev.lizto_location_id,
-                            variable_mapping: cfgJson.config.variable_mapping || prev.variable_mapping
-                        }));
+                            lizto_location_id: cfgJson.config.lizto_location_id || loadedLocId || ''
+                        });
                     }
                 }
             } catch (_) {}
