@@ -9,6 +9,7 @@ const { tenantContext } = require('../utils/tenantContext');
 const conversationService = require('../services/conversationService');
 const messageService = require('../services/messageService');
 const n8nService = require('../services/n8nService');
+const { normalizePhone } = require('../utils/phoneUtils');
 
 /**
  * Get all conversations with pagination
@@ -78,7 +79,8 @@ router.get('/agendas-count', asyncHandler(async (req, res) => {
  *   - legacy: If true, returns flat array (backward compatibility)
  */
 router.get('/:phone/messages', asyncHandler(async (req, res) => {
-    const { phone } = req.params;
+    const rawPhone = req.params.phone;
+    const phone = normalizePhone(rawPhone) || rawPhone;
     const { limit, before, after, legacy } = req.query;
 
     // If cursor is provided, use cursor-based pagination only (no initial load)

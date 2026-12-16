@@ -68,14 +68,30 @@ const API_URL = envApiUrl ||
 console.log('ðŸŒ Configured API_URL:', API_URL);
 console.log('ðŸ”Œ Configured SOCKET_URL:', SOCKET_URL);
 
+const normalizeCanonicalDigits = (value) => {
+    const digits = String(value || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.length === 10 && digits.startsWith('3')) return `57${digits}`;
+    return digits;
+};
+
+const normalizeConversationPhone = (value) => {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    if (raw.startsWith('tiktok_') || raw.startsWith('instagram_') || raw.includes('@')) return raw;
+    const digits = normalizeCanonicalDigits(raw);
+    if (digits.length >= 10 && digits.length <= 13) return `+${digits}`;
+    return raw;
+};
+
 const sameConversationIdentifier = (first, second) => {
     const left = String(first || '').trim();
     const right = String(second || '').trim();
     if (!left || !right) return false;
     if (left === right) return true;
 
-    const leftDigits = left.replace(/\D/g, '');
-    const rightDigits = right.replace(/\D/g, '');
+    const leftDigits = normalizeCanonicalDigits(left);
+    const rightDigits = normalizeCanonicalDigits(right);
     return Boolean(leftDigits && rightDigits && leftDigits === rightDigits);
 };
 
@@ -1744,7 +1760,8 @@ const AuthenticatedApp = () => {
             {activeTab === 'reminders' && (
                 <RemindersDashboard
                     isMobile={isMobile}
-                    onOpenConversation={(phone, name) => {
+                    onOpenConversation={(rawPhone, name) => {
+                        const phone = normalizeConversationPhone(rawPhone) || rawPhone;
                         const conv = conversations.find(c => sameConversationIdentifier(c?.contact?.phone, phone));
                         const conversationToOpen = conv || {
                             id: phone,
@@ -1775,7 +1792,8 @@ const AuthenticatedApp = () => {
                 }}>
                     <LiztoReports
                         isMobile={isMobile}
-                        onOpenConversation={(phone, name) => {
+                        onOpenConversation={(rawPhone, name) => {
+                            const phone = normalizeConversationPhone(rawPhone) || rawPhone;
                             const conv = conversations.find(c => sameConversationIdentifier(c?.contact?.phone, phone));
                             const conversationToOpen = conv || {
                                 id: phone,

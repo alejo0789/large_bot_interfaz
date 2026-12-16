@@ -2,6 +2,7 @@ const { dbManager } = require('../config/database');
 const { tenantContext } = require('../utils/tenantContext');
 const liztoRouter = require('../routes/lizto');
 const conversationService = require('./conversationService');
+const { normalizePhone } = require('../utils/phoneUtils');
 const messageService = require('./messageService');
 const whatsappFactory = require('./whatsappFactory');
 
@@ -521,17 +522,20 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
 
             await tenantContext.run({ tenant, db: tenantPool }, async () => {
                 try {
-                    await conversationService.upsert(phone, appt.customer_name || `Cliente ${phone.slice(-4)}`);
+                    const conv = await conversationService.upsert(phone, appt.customer_name || `Cliente ${phone.slice(-4)}`);
+                    const convPhone = conv?.phone || normalizePhone(phone) || phone;
                     await messageService.create({
-                        phone,
+                        phone: convPhone,
                         sender: 'agent',
                         text: renderedText,
                         status: 'sent',
                         whatsappId,
                         timestamp: new Date().toISOString()
                     });
-                    await conversationService.updateLastMessage(phone, renderedText, true);
-                } catch (_) {}
+                    await conversationService.updateLastMessage(convPhone, renderedText, true);
+                } catch (logErr) {
+                    console.warn('⚠️ [Reminder] Error guardando plantilla en conversación:', logErr.message);
+                }
             });
         } catch (err) {
             failed++;
@@ -635,9 +639,10 @@ async function handleIncomingConfirmation({ tenant, tenantPool, phone, messageTe
             console.warn(`⚠️ [ReminderConfirm] Error enviando 2do mensaje a ${phone}:`, sendRes.error);
             return;
         }
+        const convPhone = normalizePhone(phone) || phone;
         try {
             const saved = await messageService.create({
-                phone,
+                phone: convPhone,
                 sender: 'agent',
                 text: textBody || '📷 Imagen de confirmación',
                 status: 'sent',
@@ -646,11 +651,11 @@ async function handleIncomingConfirmation({ tenant, tenantPool, phone, messageTe
                 mediaType: usedImage ? 'image' : null,
                 mediaUrl: usedImage ? imageUrl : null
             });
-            await conversationService.updateLastMessage(phone, textBody || '📷 Imagen', true);
+            await conversationService.updateLastMessage(convPhone, textBody || '📷 Imagen', true);
             if (global.io) {
-                global.io.to(`tenant:${tenant.slug}:conversation:${phone}`).emit('new-message', {
+                global.io.to(`tenant:${tenant.slug}:conversation:${convPhone}`).emit('new-message', {
                     id: saved.id,
-                    phone,
+                    phone: convPhone,
                     message: saved.text,
                     sender_type: 'agent',
                     sender_name: 'Sistema',
@@ -659,7 +664,9 @@ async function handleIncomingConfirmation({ tenant, tenantPool, phone, messageTe
                     media_url: usedImage ? imageUrl : null
                 });
             }
-        } catch (_) {}
+        } catch (logErr) {
+            console.warn('⚠️ [ReminderConfirm] Error guardando 2do mensaje en conversación:', logErr.message);
+        }
     });
 
     console.log(`✅ [ReminderConfirm] 2do mensaje enviado para ${tenant.slug} -> ${phone}`);

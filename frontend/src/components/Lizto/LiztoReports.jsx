@@ -326,6 +326,10 @@ const LiztoReports = ({ isMobile, onOpenConversation, onSendTemplate }) => {
                 setInfoMsg(
                     'El rango consultado es muy amplio y se alcanzó el límite de páginas. Reduce el rango de fechas para ver el 100% de registros.'
                 );
+            } else if (json.summary?.aggregated_by_staff) {
+                setInfoMsg(
+                    `Lizto pidió exportar el reporte general, así que se consultaron y agruparon automáticamente ${json.summary.staff_queried_count} especialistas para mostrarte el total por cliente.`
+                );
             } else if (json.cached) {
                 setInfoMsg('Mostrando resultado en caché (5 min) para cuidar el límite de peticiones de Lizto.');
             }
