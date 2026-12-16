@@ -405,7 +405,7 @@ const TenantAiConfigModal = ({ tenant, onClose, showToast }) => {
                                                         </div>
                                                         <input
                                                             type="text"
-                                                            placeholder="Mensaje de seguimiento (ej. ¡Hola hermosa! ¿Pudiste revisar los horarios? 💚)"
+                                                            placeholder="Opcional: déjalo vacío para que la IA redacte el seguimiento según la conversación"
                                                             style={{ ...inp, padding: '5px 8px', fontSize: '12px' }}
                                                             value={item.message || ''}
                                                             onChange={e => updateRule({ message: e.target.value })}
