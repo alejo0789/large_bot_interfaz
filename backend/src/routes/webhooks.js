@@ -347,6 +347,10 @@ router.post('/receive-message', asyncHandler(async (req, res) => {
 
                 console.log(`🖼️ Enviando multimedia: ${media_url} (Tipo Original: ${media_type}, Final: ${type})`);
                 result = await evolutionService.sendMedia(dbPhone, media_url, type, message);
+                if ((!result || !result.success) && message && message.trim()) {
+                    console.warn(`⚠️ Falló envío multimedia (${result?.error || 'sin detalle'}), reintentando solo texto a ${purePhone}...`);
+                    result = await evolutionService.sendText(dbPhone, message);
+                }
             } else {
                 result = await evolutionService.sendText(dbPhone, message);
             }
