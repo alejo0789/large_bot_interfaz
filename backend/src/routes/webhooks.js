@@ -181,9 +181,21 @@ router.post('/receive-message', asyncHandler(async (req, res) => {
                             media_type = result.rows[0].type;
                         }
 
-                        // Si la URL es local, construir la URL absoluta para Evolution API
+                        // Si la URL es local, construir la URL absoluta pública para Meta/Evolution y el navegador
                         if (media_url.startsWith('/')) {
-                            const baseUrl = process.env.BACKEND_URL || `${req.protocol}://${req.get('host')}`;
+                            const { config } = require('../config/app');
+                            const hostHeader = req.get('host') || '';
+                            const requestBase = hostHeader && !hostHeader.includes('.railway.internal')
+                                ? `${req.protocol}://${hostHeader}`
+                                : '';
+                            const baseUrl = (
+                                process.env.PUBLIC_API_URL ||
+                                process.env.BACKEND_URL ||
+                                (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '') ||
+                                (config.publicUrl && !config.publicUrl.includes('localhost') ? config.publicUrl : '') ||
+                                requestBase ||
+                                config.publicUrl
+                            ).replace(/\/+$/, '');
                             media_url = `${baseUrl}${media_url}`;
                         }
                         console.log(`🖼️ Imagen NUEVA encontrada vinculada al ID: ${media_url} (Tipo DB: ${result.rows[0].type})`);
