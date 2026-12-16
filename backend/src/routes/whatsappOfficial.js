@@ -406,7 +406,7 @@ router.post('/', async (req, res) => {
                                     console.error(`❌ [OfficialWebk] Error in buffered AI run for ${dbPhone}:`, aiErr);
                                 }
                             });
-                        }, 30000); // 30 seconds buffer
+                        }, 5000); // 5 seconds buffer
                         
                     } else {
                         console.warn(`⚠️ [OfficialWebk] No n8n_webhook_url for tenant ${tenant?.slug}`);
