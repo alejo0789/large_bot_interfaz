@@ -8,6 +8,7 @@ import {
     Settings, MessageSquare, Zap, Copy, ExternalLink, Globe, Database, Key
 } from 'lucide-react';
 import CreateSedeModal from './CreateSedeModal';
+import TenantAiConfigModal from './TenantAiConfigModal';
 
 let envApiUrl = process.env.REACT_APP_API_URL;
 if (envApiUrl && envApiUrl.includes('localhost') && window.location.hostname !== 'localhost') {
@@ -637,6 +638,7 @@ const AdminPanel = ({ isMobile, onNavigateTab }) => {
     const [cleanupDays, setCleanupDays] = useState(30);
     const [cleanupTypes, setCleanupTypes] = useState(['image', 'audio', 'video']);
     const [whatsappConfigTenant, setWhatsappConfigTenant] = useState(null); // tenant to configure
+    const [aiConfigTenant, setAiConfigTenant] = useState(null);
     const [passwordTargetUser, setPasswordTargetUser] = useState(null);
 
     const isSuperAdmin = user?.role === 'SUPER_ADMIN';
@@ -991,6 +993,14 @@ const AdminPanel = ({ isMobile, onNavigateTab }) => {
                                 >
                                     <Settings size={13} /> WhatsApp
                                 </button>
+                                {/* AI Config button */}
+                                <button
+                                    onClick={() => setAiConfigTenant(t)}
+                                    title="Configurar Agente IA, métricas y presupuesto"
+                                    style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '8px', border: '1px solid #ddd6fe', background: '#f5f3ff', color: '#6d28d9', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}
+                                >
+                                    🤖 Agente IA
+                                </button>
                             </div>
                         ))}
                     </div>
@@ -1155,6 +1165,17 @@ const AdminPanel = ({ isMobile, onNavigateTab }) => {
                             ));
                             setWhatsappConfigTenant(null);
                         }}
+                        showToast={showToast}
+                    />
+                </Portal>
+            )}
+
+            {/* Modal Agente IA config */}
+            {aiConfigTenant && (
+                <Portal>
+                    <TenantAiConfigModal
+                        tenant={aiConfigTenant}
+                        onClose={() => setAiConfigTenant(null)}
                         showToast={showToast}
                     />
                 </Portal>

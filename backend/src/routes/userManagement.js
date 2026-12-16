@@ -4,9 +4,19 @@
  * Roles: SUPER_ADMIN (full access), SEDE_ADMIN (own sede only)
  */
 const express = require('express');
+const axios = require('axios');
 const router = express.Router();
 const authService = require('../services/authService');
 const { asyncHandler, AppError } = require('../middleware/errorHandler');
+
+const AI_AGENT_SERVICE_URL = (process.env.AI_AGENT_SERVICE_URL || 'http://127.0.0.1:8010').replace(/\/+$/, '');
+const AI_AGENT_INTERNAL_KEY = (process.env.AI_AGENT_INTERNAL_KEY || '').trim();
+
+function aiAgentHeaders() {
+    const headers = { 'Content-Type': 'application/json' };
+    if (AI_AGENT_INTERNAL_KEY) headers['X-Internal-Key'] = AI_AGENT_INTERNAL_KEY;
+    return headers;
+}
 
 // ─────────────────────────────────────────────
 // MIDDLEWARE: require admin role + extract user
@@ -899,6 +909,132 @@ router.post('/cleanup-media', asyncHandler(async (req, res) => {
     } catch (err) {
         throw new AppError(`Error durante la limpieza: ${err.message}`, 500);
     }
+}));
+
+// ─────────────────────────────────────────────
+// AI AGENT CONFIG & METRICS (SUPER_ADMIN only)
+// ─────────────────────────────────────────────
+router.get('/tenants/:slug/ai-config', asyncHandler(async (req, res) => {
+    if (req.adminUser.role !== 'SUPER_ADMIN') {
+        throw new AppError('Solo SUPER_ADMIN puede consultar la configuración de IA', 403);
+    }
+    const { slug } = req.params;
+    const { dbManager } = require('../config/database');
+    const { rows: tRows } = await dbManager.masterPool.query(
+        'SELECT slug, name, n8n_webhook_url FROM tenants WHERE slug = $1 LIMIT 1',
+        [slug]
+    );
+    if (tRows.length === 0) throw new AppError('Sede no encontrada', 404);
+
+    let configData = null;
+    let statsData = null;
+    let serviceOnline = true;
+    let serviceError = null;
+
+    try {
+        const [cfgRes, statsRes] = await Promise.allSettled([
+            axios.get(`${AI_AGENT_SERVICE_URL}/api/configs/${encodeURIComponent(slug)}`, {
+                headers: aiAgentHeaders(),
+                timeout: 10000
+            }),
+            axios.get(`${AI_AGENT_SERVICE_URL}/api/stats/${encodeURIComponent(slug)}`, {
+                headers: aiAgentHeaders(),
+                timeout: 10000
+            })
+        ]);
+
+        if (cfgRes.status === 'fulfilled') {
+            configData = cfgRes.value.data?.config || null;
+        } else if (cfgRes.reason?.response?.status !== 404) {
+            serviceOnline = false;
+            serviceError = cfgRes.reason?.message || 'Error conectando con AI Agent Service';
+        }
+
+        if (statsRes.status === 'fulfilled') {
+            statsData = statsRes.value.data?.stats || null;
+        }
+    } catch (err) {
+        serviceOnline = false;
+        serviceError = err.message;
+    }
+
+    res.json({
+        success: true,
+        service_online: serviceOnline,
+        service_error: serviceError,
+        suggested_webhook_url: `${AI_AGENT_SERVICE_URL}/webhook/${slug}`,
+        current_webhook_url: tRows[0].n8n_webhook_url || '',
+        config: configData || {
+            tenant_slug: slug,
+            enabled: true,
+            provider: 'openai',
+            chat_model: 'gpt-4.1',
+            fallback_model: 'gemini-2.5-flash',
+            vision_model: 'gpt-4.1-mini',
+            audio_model: 'gemini-2.5-flash',
+            temperature: 0.35,
+            max_output_tokens: 500,
+            system_prompt: '',
+            recovery_mode: false,
+            recovery_prompt: '',
+            monthly_budget_usd: null,
+            tools_enabled: {
+                promotions: true,
+                services: true,
+                sede_info: true,
+                lizto_availability: false,
+                lizto_booking: false
+            },
+            followup_enabled: false,
+            max_followups: 2
+        },
+        stats: statsData || {
+            tenant_slug: slug,
+            messages_today: 0,
+            messages_month: 0,
+            tokens_in_month: 0,
+            tokens_out_month: 0,
+            total_tokens_month: 0,
+            spent_month_usd: 0,
+            monthly_budget_usd: null,
+            budget_used_pct: null,
+            avg_latency_ms: 0,
+            errors_month: 0
+        }
+    });
+}));
+
+router.put('/tenants/:slug/ai-config', asyncHandler(async (req, res) => {
+    if (req.adminUser.role !== 'SUPER_ADMIN') {
+        throw new AppError('Solo SUPER_ADMIN puede editar la configuración de IA', 403);
+    }
+    const { slug } = req.params;
+    try {
+        const resp = await axios.put(
+            `${AI_AGENT_SERVICE_URL}/api/configs/${encodeURIComponent(slug)}`,
+            req.body || {},
+            { headers: aiAgentHeaders(), timeout: 15000 }
+        );
+        res.json({ success: true, config: resp.data?.config });
+    } catch (err) {
+        const detail = err.response?.data?.detail || err.message;
+        throw new AppError(`No se pudo guardar en AI Agent Service: ${detail}`, 502);
+    }
+}));
+
+router.post('/tenants/:slug/ai-webhook', asyncHandler(async (req, res) => {
+    if (req.adminUser.role !== 'SUPER_ADMIN') {
+        throw new AppError('Solo SUPER_ADMIN puede conectar el webhook de IA', 403);
+    }
+    const { slug } = req.params;
+    const { dbManager } = require('../config/database');
+    const webhookUrl = `${AI_AGENT_SERVICE_URL}/webhook/${slug}`;
+    const { rows } = await dbManager.masterPool.query(
+        'UPDATE tenants SET n8n_webhook_url = $1, updated_at = NOW() WHERE slug = $2 RETURNING slug, n8n_webhook_url',
+        [webhookUrl, slug]
+    );
+    if (rows.length === 0) throw new AppError('Sede no encontrada', 404);
+    res.json({ success: true, webhook_url: rows[0].n8n_webhook_url });
 }));
 
 module.exports = router;
