@@ -986,7 +986,8 @@ router.get('/tenants/:slug/ai-config', asyncHandler(async (req, res) => {
                 lizto_booking: false
             },
             followup_enabled: false,
-            max_followups: 2
+            max_followups: 2,
+            followup_rules: {}
         },
         stats: statsData || {
             tenant_slug: slug,

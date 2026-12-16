@@ -54,8 +54,10 @@ const TenantAiConfigModal = ({ tenant, onClose, showToast }) => {
             lizto_booking: false
         },
         followup_enabled: false,
-        max_followups: 2
+        max_followups: 2,
+        followup_rules: {}
     });
+    const [followupStage, setFollowupStage] = useState('default');
 
     const loadData = async () => {
         setLoading(true);
@@ -95,7 +97,8 @@ const TenantAiConfigModal = ({ tenant, onClose, showToast }) => {
                         ...(c.tools_enabled || {})
                     },
                     followup_enabled: Boolean(c.followup_enabled),
-                    max_followups: c.max_followups ?? 2
+                    max_followups: c.max_followups ?? 2,
+                    followup_rules: c.followup_rules && typeof c.followup_rules === 'object' ? c.followup_rules : {}
                 });
             }
         } catch (err) {
@@ -348,7 +351,7 @@ const TenantAiConfigModal = ({ tenant, onClose, showToast }) => {
 
                                 <div style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid #e5e7eb' }}>
                                     <div style={{ fontSize: '12px', fontWeight: 700, color: '#374151', marginBottom: '8px' }}>Seguimiento automático (Follow-up)</div>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '12px' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '12px', flexWrap: 'wrap' }}>
                                         <label style={{ display: 'flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}>
                                             <input type="checkbox" checked={form.followup_enabled} onChange={e => setForm(f => ({ ...f, followup_enabled: e.target.checked }))} />
                                             Activar seguimiento
@@ -358,6 +361,60 @@ const TenantAiConfigModal = ({ tenant, onClose, showToast }) => {
                                             <input type="number" min="1" max="5" style={{ ...inp, width: '60px', padding: '4px 6px' }} value={form.max_followups} onChange={e => setForm(f => ({ ...f, max_followups: e.target.value }))} />
                                         </div>
                                     </div>
+                                    {form.followup_enabled && (
+                                        <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #f1f5f9', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' }}>
+                                                <span style={{ fontWeight: 600, color: '#475569' }}>Etapa:</span>
+                                                <select
+                                                    style={{ ...inp, width: 'auto', padding: '4px 8px', fontSize: '12px' }}
+                                                    value={followupStage}
+                                                    onChange={e => setFollowupStage(e.target.value)}
+                                                >
+                                                    <option value="default">General (todas las etapas abiertas)</option>
+                                                    <option value="eligiendo_fecha">Eligiendo fecha/hora</option>
+                                                    <option value="esperando_abono">Esperando abono</option>
+                                                    <option value="esperando_datos">Esperando datos</option>
+                                                    <option value="indagando">Indagando</option>
+                                                </select>
+                                            </div>
+                                            {Array.from({ length: Math.max(1, Math.min(5, parseInt(form.max_followups, 10) || 2)) }).map((_, idx) => {
+                                                const rulesArr = Array.isArray(form.followup_rules?.[followupStage]) ? form.followup_rules[followupStage] : [];
+                                                const item = rulesArr[idx] || { delay_minutes: idx === 0 ? 30 : 180, message: '' };
+                                                const updateRule = (patch) => {
+                                                    setForm(f => {
+                                                        const prevRules = { ...(f.followup_rules || {}) };
+                                                        const arr = Array.isArray(prevRules[followupStage]) ? [...prevRules[followupStage]] : [];
+                                                        while (arr.length <= idx) arr.push({ delay_minutes: 30, message: '' });
+                                                        arr[idx] = { ...arr[idx], ...patch };
+                                                        prevRules[followupStage] = arr;
+                                                        return { ...f, followup_rules: prevRules };
+                                                    });
+                                                };
+                                                return (
+                                                    <div key={idx} style={{ display: 'flex', flexDirection: 'column', gap: '4px', padding: '8px', borderRadius: '6px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px' }}>
+                                                            <strong>Intento {idx + 1} · Esperar</strong>
+                                                            <input
+                                                                type="number"
+                                                                min="1"
+                                                                style={{ ...inp, width: '70px', padding: '3px 6px', fontSize: '12px' }}
+                                                                value={item.delay_minutes ?? 30}
+                                                                onChange={e => updateRule({ delay_minutes: parseInt(e.target.value, 10) || 1 })}
+                                                            />
+                                                            <span>minutos sin respuesta</span>
+                                                        </div>
+                                                        <input
+                                                            type="text"
+                                                            placeholder="Mensaje de seguimiento (ej. ¡Hola hermosa! ¿Pudiste revisar los horarios? 💚)"
+                                                            style={{ ...inp, padding: '5px 8px', fontSize: '12px' }}
+                                                            value={item.message || ''}
+                                                            onChange={e => updateRule({ message: e.target.value })}
+                                                        />
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         </>
