@@ -454,6 +454,20 @@ router.post('/', async (req, res) => {
                         'UPDATE messages SET reply_to_text = $1 WHERE whatsapp_id = $2',
                         ['[META_ERR]: ' + errDetails, statusObj.id]
                     );
+
+                    const hasMediaUploadError = Array.isArray(statusObj.errors) && statusObj.errors.some(e => Number(e.code) === 131053);
+                    if (hasMediaUploadError) {
+                        const { rows: failedRows } = await tenantDb.query(
+                            'SELECT conversation_phone, text_content, media_url FROM messages WHERE whatsapp_id = $1 LIMIT 1',
+                            [statusObj.id]
+                        );
+                        const failedMsg = failedRows[0];
+                        if (failedMsg && failedMsg.media_url && failedMsg.text_content && failedMsg.text_content.trim()) {
+                            console.warn(`⚠️ [OfficialWebk] Error 131053 en media para ${failedMsg.conversation_phone}; reenviando solo texto...`);
+                            const whatsappFactory = require('../services/whatsappFactory');
+                            await whatsappFactory.sendText(failedMsg.conversation_phone, failedMsg.text_content);
+                        }
+                    }
                 } catch (saveErr) {
                     console.error('Failed to save meta error details in DB:', saveErr.message);
                 }

@@ -174,31 +174,45 @@ router.post('/receive-message', asyncHandler(async (req, res) => {
                         console.log(`🚫 Imagen ya enviada recientemente a ${dbPhone}. Omitiendo envío duplicado.`);
                         // NO asignamos media_url, así que solo se enviará el texto
                     } else {
-                        media_url = candidateUrl;
-
-                        // Si encontramos el tipo en la BD, lo usamos
-                        if (result.rows[0].type && result.rows[0].type !== 'text') {
-                            media_type = result.rows[0].type;
+                        const { config } = require('../config/app');
+                        const fs = require('fs');
+                        const path = require('path');
+                        let candidateExists = true;
+                        if (candidateUrl.startsWith('/uploads/')) {
+                            const rel = candidateUrl.replace(/^\/uploads\//, '');
+                            const diskPath = path.join(config.uploadDir, rel);
+                            if (!fs.existsSync(diskPath)) {
+                                candidateExists = false;
+                                console.warn(`⚠️ Archivo de imagen no existe en disco (${diskPath}). Se enviará solo texto.`);
+                            }
                         }
 
-                        // Si la URL es local, construir la URL absoluta pública para Meta/Evolution y el navegador
-                        if (media_url.startsWith('/')) {
-                            const { config } = require('../config/app');
-                            const hostHeader = req.get('host') || '';
-                            const requestBase = hostHeader && !hostHeader.includes('.railway.internal')
-                                ? `${req.protocol}://${hostHeader}`
-                                : '';
-                            const baseUrl = (
-                                process.env.PUBLIC_API_URL ||
-                                process.env.BACKEND_URL ||
-                                (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '') ||
-                                (config.publicUrl && !config.publicUrl.includes('localhost') ? config.publicUrl : '') ||
-                                requestBase ||
-                                config.publicUrl
-                            ).replace(/\/+$/, '');
-                            media_url = `${baseUrl}${media_url}`;
+                        if (candidateExists) {
+                            media_url = candidateUrl;
+
+                            // Si encontramos el tipo en la BD, lo usamos
+                            if (result.rows[0].type && result.rows[0].type !== 'text') {
+                                media_type = result.rows[0].type;
+                            }
+
+                            // Si la URL es local, construir la URL absoluta pública para Meta/Evolution y el navegador
+                            if (media_url.startsWith('/')) {
+                                const hostHeader = req.get('host') || '';
+                                const requestBase = hostHeader && !hostHeader.includes('.railway.internal')
+                                    ? `${req.protocol}://${hostHeader}`
+                                    : '';
+                                const baseUrl = (
+                                    process.env.PUBLIC_API_URL ||
+                                    process.env.BACKEND_URL ||
+                                    (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '') ||
+                                    (config.publicUrl && !config.publicUrl.includes('localhost') ? config.publicUrl : '') ||
+                                    requestBase ||
+                                    config.publicUrl
+                                ).replace(/\/+$/, '');
+                                media_url = `${baseUrl}${media_url}`;
+                            }
+                            console.log(`🖼️ Imagen NUEVA encontrada vinculada al ID: ${media_url} (Tipo DB: ${result.rows[0].type})`);
                         }
-                        console.log(`🖼️ Imagen NUEVA encontrada vinculada al ID: ${media_url} (Tipo DB: ${result.rows[0].type})`);
                     }
                 }
             } catch (dbError) {
