@@ -328,6 +328,8 @@ async function fetchTemplateMetaDetails(tenant, templateName) {
             : null;
         if (!tpl) return null;
         const bodyComp = (tpl.components || []).find((c) => c.type === 'BODY');
+        const headerComp = (tpl.components || []).find((c) => c.type === 'HEADER');
+        const headerFormat = headerComp?.format || null;
         const bodyText = String(bodyComp?.text || '');
         const matches = bodyText.match(/\{\{\d+\}\}/g);
         const paramCount = matches
@@ -337,7 +339,8 @@ async function fetchTemplateMetaDetails(tenant, templateName) {
             name: tpl.name,
             language: tpl.language || 'es',
             bodyText,
-            paramCount
+            paramCount,
+            headerFormat
         };
     } catch {
         return null;
@@ -367,7 +370,22 @@ function resolveAppointmentField(fieldKey, appt, sedeName) {
     }
 }
 
-async function sendMetaReminderTemplate(tenant, cleanPhone, templateName, templateLanguage, tplDetails, appt, mapping, sedeName) {
+async function getTemplateHeaderImageUrl(tenant, templateName, tenantPool = null) {
+    if (!tenant || !templateName) return null;
+    try {
+        const pool = tenantPool || await dbManager.getPool(tenant.id, tenant.db_url || tenant.db_connection_string);
+        if (!pool) return null;
+        const { rows } = await pool.query(
+            'SELECT media_url FROM official_templates_media WHERE template_name = $1 LIMIT 1',
+            [templateName]
+        );
+        return rows[0]?.media_url || null;
+    } catch {
+        return null;
+    }
+}
+
+async function sendMetaReminderTemplate(tenant, cleanPhone, templateName, templateLanguage, tplDetails, appt, mapping, sedeName, headerImageUrl = null) {
     if (!tenant?.wa_phone_number_id || !tenant?.wa_access_token) {
         throw new Error('La sede no tiene configurada la API Oficial de WhatsApp.');
     }
@@ -380,6 +398,20 @@ async function sendMetaReminderTemplate(tenant, cleanPhone, templateName, templa
         parameters.push({ type: 'text', text: val });
     }
 
+    const templateComponents = [];
+    if (tplDetails?.headerFormat === 'IMAGE') {
+        if (!headerImageUrl) {
+            throw new Error(`La plantilla "${templateName}" requiere una imagen de encabezado y no tiene una imagen asociada.`);
+        }
+        templateComponents.push({
+            type: 'header',
+            parameters: [{ type: 'image', image: { link: headerImageUrl } }]
+        });
+    }
+    if (parameters.length > 0) {
+        templateComponents.push({ type: 'body', parameters });
+    }
+
     const body = {
         messaging_product: 'whatsapp',
         to: cleanPhone,
@@ -387,7 +419,7 @@ async function sendMetaReminderTemplate(tenant, cleanPhone, templateName, templa
         template: {
             name: templateName,
             language: { code: templateLanguage || 'es' },
-            ...(parameters.length > 0 ? { components: [{ type: 'body', parameters }] } : {})
+            ...(templateComponents.length > 0 ? { components: templateComponents } : {})
         }
     };
 
@@ -428,9 +460,17 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
     const sedeName = liztoResp?.location_name || tenant.name || tenant.slug;
     const allItems = Array.isArray(liztoResp?.items) ? liztoResp.items : [];
 
+    const tenantPool = await dbManager.getPool(tenant.id, tenant.db_url || tenant.db_connection_string);
     const tplDetails = await fetchTemplateMetaDetails(tenant, config.template_name);
     const effectiveLang = tplDetails?.language || config.template_language || 'es';
     const mapping = config.variable_mapping || {};
+    const headerImageUrl = tplDetails?.headerFormat === 'IMAGE'
+        ? await getTemplateHeaderImageUrl(tenant, config.template_name, tenantPool)
+        : null;
+
+    if (tplDetails?.headerFormat === 'IMAGE' && !headerImageUrl) {
+        throw new Error(`La plantilla "${config.template_name}" requiere imagen de encabezado, pero no tiene ninguna imagen asociada en Plantillas.`);
+    }
 
     if (isTest && testPhone) {
         const cleanTestPhone = normalizeWaPhone(testPhone);
@@ -453,7 +493,8 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
             tplDetails,
             sampleAppt,
             mapping,
-            sedeName
+            sedeName,
+            headerImageUrl
         );
         await dbManager.masterPool.query(
             `INSERT INTO appointment_reminder_logs (tenant_slug, reminder_type, target_date, reservation_id, customer_phone, customer_name, status, confirmed_at, sent_at)
@@ -474,7 +515,6 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
         };
     }
 
-    const tenantPool = await dbManager.getPool(tenant.id, tenant.db_url || tenant.db_connection_string);
     const { rows: alreadyRows } = await dbManager.masterPool.query(
         `SELECT reservation_id FROM appointment_reminder_logs
          WHERE tenant_slug = $1 AND reminder_type = $2 AND target_date = $3 AND status = 'sent'`,
@@ -509,7 +549,8 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
                 tplDetails,
                 appt,
                 mapping,
-                sedeName
+                sedeName,
+                headerImageUrl
             );
             sent++;
 
@@ -530,7 +571,9 @@ async function sendRemindersForTenant(tenant, config, { isTest = false, testPhon
                         text: renderedText,
                         status: 'sent',
                         whatsappId,
-                        timestamp: new Date().toISOString()
+                        timestamp: new Date().toISOString(),
+                        mediaType: headerImageUrl ? 'image' : null,
+                        mediaUrl: headerImageUrl || null
                     });
                     await conversationService.updateLastMessage(convPhone, renderedText, true);
                 } catch (logErr) {

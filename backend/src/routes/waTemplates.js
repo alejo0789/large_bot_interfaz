@@ -21,6 +21,16 @@ const GRAPH_VERSION = process.env.WHATSAPP_GRAPH_API_VERSION || 'v22.0';
 const { normalizePhone } = require('../utils/phoneUtils');
 const { upload, getUploadUrl, getUploadUrlFromFile } = require('../middleware/upload');
 
+// Middleware to restore AsyncLocalStorage context lost during Multer stream processing
+const restoreTenantContext = (req, res, next) => {
+    const existing = tenantContext.getStore();
+    if (!existing && req.tenant && req.db) {
+        tenantContext.run({ tenant: req.tenant, db: req.db }, next);
+    } else {
+        next();
+    }
+};
+
 // ─── Helper: get Official API config from tenant context ───────────────────────
 function getOfficialConfig(req = null) {
     const ctx = tenantContext.getStore();
@@ -73,7 +83,7 @@ router.get('/', asyncHandler(async (req, res) => {
 
     // Get database connection and query local image URLs
     const ctx = tenantContext.getStore();
-    const db = ctx?.db;
+    const db = ctx?.db || req.db;
     let mediaMap = {};
 
     if (db) {
@@ -192,7 +202,7 @@ router.post('/bulk-send', asyncHandler(async (req, res) => {
     // Save/Update image URL locally for this template if provided
     if (headerImageUrl) {
         const ctx = tenantContext.getStore();
-        const db = ctx?.db;
+        const db = ctx?.db || req.db;
         if (db) {
             try {
                 await db.query(`
@@ -228,7 +238,7 @@ router.post('/bulk-send', asyncHandler(async (req, res) => {
     } else if (selectionMode === 'tag' && tagId) {
         // Include Meta user IDs as well as phone numbers; neither is an Evolution LID.
         const ctx = tenantContext.getStore();
-        const db = ctx?.db;
+        const db = ctx?.db || req.db;
         if (!db) throw new AppError('Sin conexión a base de datos del tenant', 500);
 
         const { rows } = await db.query(`
@@ -251,7 +261,7 @@ router.post('/bulk-send', asyncHandler(async (req, res) => {
         contactList = rows;
     } else if (selectionMode === 'all') {
         const ctx = tenantContext.getStore();
-        const db = ctx?.db;
+        const db = ctx?.db || req.db;
         if (!db) throw new AppError('Sin conexión a base de datos del tenant', 500);
 
         const { rows } = await db.query(`
@@ -732,7 +742,7 @@ router.get('/stats', asyncHandler(async (req, res) => {
 
 // ─── POST /api/wa-templates/create ────────────────────────────────────────────
 // Create a new template in Meta WABA
-router.post('/create', upload.single('header_image'), asyncHandler(async (req, res) => {
+router.post('/create', upload.single('header_image'), restoreTenantContext, asyncHandler(async (req, res) => {
     const { token, wabaId } = getOfficialConfig(req);
     let { name, category, language = 'es', components } = req.body;
 
@@ -839,7 +849,7 @@ router.post('/create', upload.single('header_image'), asyncHandler(async (req, r
     // If template was created successfully and we uploaded a header image, store it locally
     if (req.file) {
         const ctx = tenantContext.getStore();
-        const db = ctx?.db;
+        const db = ctx?.db || req.db;
         if (db) {
             try {
                 await db.query(`
