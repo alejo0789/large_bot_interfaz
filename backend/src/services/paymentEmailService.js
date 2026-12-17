@@ -333,7 +333,7 @@ function inferMovement(rawEmail) {
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '');
 
-    if (/compraste|enviaste|transferiste|transferencia realizada|pago realizado|retiro|debito|debitado|salio de tu cuenta/.test(text)) {
+    if (/(compraste|enviaste|transferiste|pagaste|retiraste|hiciste una transferencia|hiciste un pago|realizaste una transferencia|realizaste un pago|transferencia a terceros|transferencia realizada|pago realizado|compra realizada|retiro|debito|debitado|salio de tu cuenta|debitamos de tu cuenta|cargo a tu cuenta|desde (?:la|tu) cuenta terminada en)/.test(text)) {
         return 'outgoing';
     }
     if (/recibiste|recibido|abono recibido|transferencia recibida|consignacion recibida|ingreso a tu cuenta|deposito recibido|se acredito/.test(text)) {
@@ -577,6 +577,7 @@ async function upsertPaymentRecord(dbPool, parsed) {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending')
          ON CONFLICT (reference, payment_date) WHERE reference IS NOT NULL DO UPDATE
             SET updated_at = NOW(),
+                direction = EXCLUDED.direction,
                 payer_name = CASE
                     WHEN payments.payer_name IS NULL
                       OR payments.payer_name = 'Desconocido'
