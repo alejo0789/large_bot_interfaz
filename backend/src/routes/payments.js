@@ -322,7 +322,7 @@ router.get('/stats', async (req, res) => {
                     COALESCE(SUM(amount) FILTER (WHERE direction = 'outgoing'), 0) AS balance,
                 COUNT(*) FILTER (WHERE direction = 'incoming' OR direction IS NULL) AS incoming_count,
                 COUNT(*) FILTER (WHERE direction = 'outgoing') AS outgoing_count,
-                COUNT(*) FILTER (WHERE amount = 20000)         AS count_20k
+                COUNT(*) FILTER (WHERE (direction = 'incoming' OR direction IS NULL) AND amount = 20000) AS count_20k
              FROM payments
              WHERE ${dateFilter}`,
             params

@@ -445,7 +445,7 @@ function parseBankEmail({ messageId, subject = '', from = '', bodyText = '', rec
 
     // Extract reference / approval code
     let reference = null;
-    const refMatch = fullText.match(/(?:aprobaci[oó]n|referencia|comprobante|nro\.?|no\.?)\s*(?:#|:)?\s*([A-Z0-9-]{4,30})/i);
+    const refMatch = fullText.match(/\b(?:aprobaci[oó]n|referencia|comprobante|nro|no)(?:\s*\.|\s*#|\s*:|\s+)\s*(?=[A-Z0-9-]*\d)([A-Z0-9-]{4,30})\b/i);
     if (refMatch && refMatch[1]) {
         reference = normalizeReference(refMatch[1]);
     } else if (messageId) {

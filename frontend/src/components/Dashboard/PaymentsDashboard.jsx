@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
-    CircleDollarSign, Clock, Filter, RefreshCw, ChevronLeft, ChevronRight,
+    CircleDollarSign, Filter, RefreshCw, ChevronLeft, ChevronRight,
     ArrowDownLeft, ArrowUpRight, WalletCards, Mail, Unlink, Send, CalendarClock
 } from 'lucide-react';
 import apiFetch from '../../utils/api';
@@ -39,7 +39,6 @@ const PaymentsDashboard = ({ isMobile }) => {
     const [dateRangeType, setDateRangeType] = useState('today'); // today, custom, month
     const [customStartDate, setCustomStartDate] = useState('');
     const [customEndDate, setCustomEndDate] = useState('');
-    const [statusFilter, setStatusFilter] = useState(''); // '', 'pending', 'verified', 'rejected'
     const [directionFilter, setDirectionFilter] = useState(''); // '', 'incoming', 'outgoing'
     const [liztoIncome, setLiztoIncome] = useState(null);
     const [liztoLoading, setLiztoLoading] = useState(false);
@@ -308,7 +307,7 @@ const PaymentsDashboard = ({ isMobile }) => {
             return;
         }
         fetchData();
-    }, [dates, page, statusFilter, directionFilter]);
+    }, [dates, page, directionFilter]);
 
     useEffect(() => {
         if (!liztoLocationId) return;
@@ -355,7 +354,6 @@ const PaymentsDashboard = ({ isMobile }) => {
 
             if (dates.start) queryParams.append('startDate', dates.start);
             if (dates.end) queryParams.append('endDate', dates.end);
-            if (statusFilter) queryParams.append('status', statusFilter);
             if (directionFilter) queryParams.append('direction', directionFilter);
 
             const [statsRes, listRes] = await Promise.all([
@@ -388,23 +386,13 @@ const PaymentsDashboard = ({ isMobile }) => {
         }
     };
 
-    const getStatusColor = (status) => {
-        switch (status) {
-            case 'verified': return { bg: '#dcfce7', text: '#166534', label: 'Verificado' };
-            case 'pending': return { bg: '#fef9c3', text: '#854d0e', label: 'Pendiente' };
-            case 'rejected': return { bg: '#fee2e2', text: '#991b1b', label: 'Rechazado' };
-            case 'duplicate': return { bg: '#f3f4f6', text: '#374151', label: 'Duplicado' };
-            default: return { bg: '#f3f4f6', text: '#374151', label: status };
-        }
-    };
-
     // Calculate raw numbers from stats safely
     const statsSource = stats?.summary || stats?.rows?.[0] || stats || {};
     const incomingAmount = parseFloat(statsSource.incoming_amount ?? statsSource.total_amount ?? 0);
     const outgoingAmount = parseFloat(statsSource.outgoing_amount || 0);
-    const balance = parseFloat(statsSource.balance ?? (incomingAmount - outgoingAmount));
+    const count20k = parseInt(statsSource.count_20k || 0, 10);
+    const amount20k = count20k * 20000;
     const verifiedIncomingAmount = parseFloat(statsSource.verified_incoming_amount ?? statsSource.verified_amount ?? 0);
-    const pendingCount = parseInt(statsSource.pending || 0, 10);
 
     // Comparativo Lizto (Bancolombia) vs Ingreso real Bancolombia (correo)
     const liztoBancolombiaAmount = (liztoIncome?.accounts || [])
@@ -794,17 +782,11 @@ const PaymentsDashboard = ({ isMobile }) => {
                     subtitle={`Transacciones: ${parseInt(statsSource.outgoing_count || 0, 10)}`}
                 />
                 <KPICard
-                    title="Saldo neto Bancolombia"
-                    value={`$${balance.toLocaleString('es-CO')}`}
+                    title="Abonos de $20.000"
+                    value={count20k}
                     icon={<WalletCards className="w-6 h-6 text-blue-600" />}
                     color="blue"
-                    subtitle="Ingresos reales menos salidas"
-                />
-                <KPICard
-                    title="Pendientes por Verificar"
-                    value={pendingCount}
-                    icon={<Clock className="w-6 h-6 text-orange-600" />}
-                    color="orange"
+                    subtitle={`Total: $${amount20k.toLocaleString('es-CO')}`}
                 />
             </div>
 
@@ -986,17 +968,6 @@ const PaymentsDashboard = ({ isMobile }) => {
                             <option value="incoming">Solo ingresos</option>
                             <option value="outgoing">Solo salidas</option>
                         </select>
-                        <select 
-                            value={statusFilter}
-                            onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
-                            style={{ padding: '6px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.875rem', outline: 'none' }}
-                        >
-                            <option value="">Todos los estados</option>
-                            <option value="verified">Verificados</option>
-                            <option value="pending">Pendientes</option>
-                            <option value="rejected">Rechazados</option>
-                            <option value="duplicate">Duplicados</option>
-                        </select>
                     </div>
                 </div>
 
@@ -1011,21 +982,19 @@ const PaymentsDashboard = ({ isMobile }) => {
                                 <th style={{ padding: '12px 20px', fontWeight: 600 }}>Movimiento</th>
                                 <th style={{ padding: '12px 20px', fontWeight: 600 }}>Banco</th>
                                 <th style={{ padding: '12px 20px', fontWeight: 600 }}>Referencia</th>
-                                <th style={{ padding: '12px 20px', fontWeight: 600 }}>Estado</th>
                             </tr>
                         </thead>
                         <tbody>
                             {isLoading ? (
                                 <tr>
-                                    <td colSpan="7" style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}>Cargando pagos...</td>
+                                    <td colSpan="6" style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}>Cargando pagos...</td>
                                 </tr>
                             ) : payments.length === 0 ? (
                                 <tr>
-                                    <td colSpan="7" style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}>No se encontraron registros para los filtros seleccionados</td>
+                                    <td colSpan="6" style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}>No se encontraron registros para los filtros seleccionados</td>
                                 </tr>
                             ) : (
                                 payments.map((payment) => {
-                                    const st = getStatusColor(payment.status);
                                     const isOutgoing = payment.direction === 'outgoing';
                                     return (
                                         <tr key={payment.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
@@ -1058,15 +1027,6 @@ const PaymentsDashboard = ({ isMobile }) => {
                                             </td>
                                             <td style={{ padding: '12px 20px', color: '#64748b', fontSize: '0.8rem', fontFamily: 'monospace' }}>
                                                 {payment.reference || 'N/A'}
-                                            </td>
-                                            <td style={{ padding: '12px 20px' }}>
-                                                <span style={{ 
-                                                    backgroundColor: st.bg, color: st.text, 
-                                                    padding: '4px 10px', borderRadius: '9999px', 
-                                                    fontSize: '0.75rem', fontWeight: 600 
-                                                }}>
-                                                    {st.label}
-                                                </span>
                                             </td>
                                         </tr>
                                     );
