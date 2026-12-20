@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { X, Calendar, Search, Loader2, CheckCircle2, AlertCircle, UserPlus, UserCheck } from 'lucide-react';
+import { X, Calendar, Search, Loader2, CheckCircle2, AlertCircle, UserPlus, UserCheck, Shuffle } from 'lucide-react';
 import { motion } from 'framer-motion';
 import apiFetch from '../../utils/api';
 
@@ -1127,17 +1127,46 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                                 ? `Código de aprobación / Referencia (${selectedPayMethod.name}) *`
                                 : 'Nota / Referencia de pago'}
                         </label>
-                        <input
-                            name="referencia"
-                            value={formData.referencia}
-                            onChange={handleChange}
-                            required={requiresPaymentCode}
-                            placeholder={requiresPaymentCode ? 'Ingresa el código de aprobación del pago en Lizto' : 'Ej: Abono ref 1234'}
-                            style={{
-                                ...inputStyle,
-                                ...(requiresPaymentCode && !formData.referencia.trim() ? { borderColor: '#f59e0b', backgroundColor: '#fffbeb' } : {})
-                            }}
-                        />
+                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                            <input
+                                name="referencia"
+                                value={formData.referencia}
+                                onChange={handleChange}
+                                required={requiresPaymentCode}
+                                placeholder={requiresPaymentCode ? 'Ingresa el código de aprobación del pago en Lizto' : 'Ej: Abono ref 1234'}
+                                style={{
+                                    ...inputStyle,
+                                    flex: 1,
+                                    ...(requiresPaymentCode && !formData.referencia.trim() ? { borderColor: '#f59e0b', backgroundColor: '#fffbeb' } : {})
+                                }}
+                            />
+                            <button
+                                type="button"
+                                onClick={() => setFormData((prev) => ({
+                                    ...prev,
+                                    referencia: String(Math.floor(100000 + Math.random() * 900000))
+                                }))}
+                                title="Generar código de referencia aleatorio"
+                                style={{
+                                    height: '36px',
+                                    padding: '0 10px',
+                                    borderRadius: '6px',
+                                    border: '1px solid #d1d5db',
+                                    background: '#f8fafc',
+                                    color: '#334155',
+                                    fontWeight: 600,
+                                    fontSize: '12.5px',
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '5px',
+                                    whiteSpace: 'nowrap'
+                                }}
+                            >
+                                <Shuffle size={14} />
+                                Random
+                            </button>
+                        </div>
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
