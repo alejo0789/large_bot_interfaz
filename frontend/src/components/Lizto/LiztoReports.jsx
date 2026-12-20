@@ -97,6 +97,18 @@ const LiztoReports = ({ isMobile, onOpenConversation, onSendTemplate }) => {
     const [expandedIds, setExpandedIds] = useState(() => new Set());
     const [selectedContacts, setSelectedContacts] = useState(() => new Map()); // phone -> { phone, name }
 
+    // Report tab & Ventas por Cliente (Valor / Servicio)
+    const [reportTab, setReportTab] = useState('staff'); // 'staff' | 'customer'
+    const [custDateFrom, setCustDateFrom] = useState(() => isoDaysAgo(7));
+    const [custDateTo, setCustDateTo] = useState(() => isoDaysAgo(0));
+    const [custMinTotal, setCustMinTotal] = useState('200000');
+    const [custMaxTotal, setCustMaxTotal] = useState('');
+    const [custServiceQuery, setCustServiceQuery] = useState('');
+    const [custData, setCustData] = useState(null);
+    const [custQuerying, setCustQuerying] = useState(false);
+    const [custLocalSearch, setCustLocalSearch] = useState('');
+    const [custExpandedIds, setCustExpandedIds] = useState(() => new Set());
+
     // Messages
     const [errorMsg, setErrorMsg] = useState('');
     const [infoMsg, setInfoMsg] = useState('');
@@ -550,6 +562,122 @@ const LiztoReports = ({ isMobile, onOpenConversation, onSendTemplate }) => {
         }
     };
 
+    const runCustomerQuery = async () => {
+        if (!custDateFrom || !custDateTo) return;
+        const diffDays = Math.round((new Date(custDateTo) - new Date(custDateFrom)) / 86400000);
+        if (diffDays < 0) {
+            setErrorMsg('La fecha "Desde" no puede ser posterior a "Hasta".');
+            return;
+        }
+        if (diffDays > 31) {
+            setErrorMsg('El rango máximo para Ventas por Cliente es de 31 días (1 mes). Consulta mes a mes o por quincenas.');
+            return;
+        }
+        setErrorMsg('');
+        setInfoMsg('');
+        setCustQuerying(true);
+        setCustExpandedIds(new Set());
+        try {
+            const params = new URLSearchParams({
+                from: custDateFrom,
+                to: custDateTo,
+                min_total: custMinTotal !== '' ? String(Number(custMinTotal) || 0) : '0',
+                service: custServiceQuery.trim(),
+                enrich_phones: 'true'
+            });
+            if (locationId) params.set('location_id', String(locationId));
+            if (custMaxTotal !== '' && Number(custMaxTotal) > 0) {
+                params.set('max_total', String(Number(custMaxTotal)));
+            }
+            const res = await apiFetch(`/api/lizto/reports/sales-by-customer?${params.toString()}`);
+            const json = await res.json();
+            if (!res.ok) {
+                if (res.status === 401 || res.status === 422 || json.needs_credentials) {
+                    setShowCredentialForm(true);
+                }
+                setErrorMsg(json.error || json.detail || 'Error consultando ventas por cliente.');
+                return;
+            }
+            setCustData(json);
+            if (!json.customers || json.customers.length === 0) {
+                setInfoMsg('No se encontraron clientes con esos filtros.');
+            }
+        } catch (err) {
+            setErrorMsg(err.message || 'Error consultando ventas por cliente.');
+        } finally {
+            setCustQuerying(false);
+        }
+    };
+
+    const applyCustPreset = (days) => {
+        if (days === 'month') {
+            const now = new Date();
+            const first = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+            setCustDateFrom(first);
+            setCustDateTo(isoDaysAgo(0));
+            return;
+        }
+        setCustDateFrom(isoDaysAgo(days));
+        setCustDateTo(isoDaysAgo(0));
+    };
+
+    const filteredCustomerSales = useMemo(() => {
+        const list = custData?.customers || [];
+        const q = custLocalSearch.trim().toLowerCase();
+        if (!q) return list;
+        return list.filter((c) => (
+            (c.customer_name || '').toLowerCase().includes(q) ||
+            (c.customer_identification || '').toLowerCase().includes(q) ||
+            (c.cellphone || '').toLowerCase().includes(q) ||
+            (c.services_summary || '').toLowerCase().includes(q) ||
+            (c.specialists || []).some((s) => s.toLowerCase().includes(q))
+        ));
+    }, [custData, custLocalSearch]);
+
+    const custSelectableContacts = useMemo(() => {
+        const map = new Map();
+        for (const c of filteredCustomerSales) {
+            const phone = extractPhoneDigits(c);
+            if (phone) {
+                map.set(phone, { phone, name: c.customer_name || phone });
+            }
+        }
+        return map;
+    }, [filteredCustomerSales]);
+
+    const allCustVisibleSelected = useMemo(() => {
+        if (custSelectableContacts.size === 0) return false;
+        for (const phone of custSelectableContacts.keys()) {
+            if (!selectedContacts.has(phone)) return false;
+        }
+        return true;
+    }, [custSelectableContacts, selectedContacts]);
+
+    const toggleSelectAllCustVisible = () => {
+        setSelectedContacts((prev) => {
+            const next = new Map(prev);
+            if (allCustVisibleSelected) {
+                for (const phone of custSelectableContacts.keys()) {
+                    next.delete(phone);
+                }
+            } else {
+                for (const [phone, info] of custSelectableContacts.entries()) {
+                    next.set(phone, info);
+                }
+            }
+            return next;
+        });
+    };
+
+    const toggleCustExpand = (cid) => {
+        setCustExpandedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(cid)) next.delete(cid);
+            else next.add(cid);
+            return next;
+        });
+    };
+
     if (statusLoading) {
         return (
             <div className={`lizto-module ${isMobile ? 'is-mobile' : ''}`}>
@@ -749,6 +877,25 @@ const LiztoReports = ({ isMobile, onOpenConversation, onSendTemplate }) => {
                 {/* Main Report UI */}
                 {configured && !showCredentialForm && (
                     <>
+                        <div className="lizto-tabs" style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
+                            <button
+                                type="button"
+                                className={`lizto-btn ${reportTab === 'staff' ? 'lizto-btn-primary' : 'lizto-btn-outline'}`}
+                                onClick={() => setReportTab('staff')}
+                            >
+                                Por Especialista
+                            </button>
+                            <button
+                                type="button"
+                                className={`lizto-btn ${reportTab === 'customer' ? 'lizto-btn-primary' : 'lizto-btn-outline'}`}
+                                onClick={() => setReportTab('customer')}
+                            >
+                                Ventas por Cliente (Valor / Servicio)
+                            </button>
+                        </div>
+
+                        {reportTab === 'staff' && (
+                        <>
                         <section className="lizto-card">
                             <form
                                 className={`lizto-filters-grid ${locations.length > 1 ? 'with-location' : ''}`}
@@ -1215,6 +1362,284 @@ const LiztoReports = ({ isMobile, onOpenConversation, onSendTemplate }) => {
                                 </div>
                             )}
                         </section>
+                        </>
+                        )}
+
+                        {reportTab === 'customer' && (
+                            <>
+                                <section className="lizto-card">
+                                    <form
+                                        className="lizto-filters-grid"
+                                        style={{ gridTemplateColumns: locations.length > 1 ? 'repeat(auto-fit, minmax(150px, 1fr))' : 'repeat(auto-fit, minmax(155px, 1fr))' }}
+                                        onSubmit={(e) => {
+                                            e.preventDefault();
+                                            runCustomerQuery();
+                                        }}
+                                    >
+                                        {locations.length > 1 && (
+                                            <div className="lizto-field">
+                                                <label>Sede</label>
+                                                <select
+                                                    value={locationId}
+                                                    onChange={(e) => {
+                                                        setLocationId(e.target.value);
+                                                        setCustData(null);
+                                                    }}
+                                                >
+                                                    {locations.map((loc) => (
+                                                        <option key={loc.id} value={String(loc.id)}>
+                                                            {loc.name}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                        )}
+                                        <div className="lizto-field">
+                                            <label>Desde</label>
+                                            <input
+                                                type="date"
+                                                value={custDateFrom}
+                                                onChange={(e) => setCustDateFrom(e.target.value)}
+                                                required
+                                            />
+                                        </div>
+                                        <div className="lizto-field">
+                                            <label>Hasta</label>
+                                            <input
+                                                type="date"
+                                                value={custDateTo}
+                                                onChange={(e) => setCustDateTo(e.target.value)}
+                                                required
+                                            />
+                                        </div>
+                                        <div className="lizto-field">
+                                            <label>Valor mínimo ($)</label>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="1000"
+                                                placeholder="Ej: 200000"
+                                                value={custMinTotal}
+                                                onChange={(e) => setCustMinTotal(e.target.value)}
+                                            />
+                                        </div>
+                                        <div className="lizto-field">
+                                            <label>Valor máximo ($)</label>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="1000"
+                                                placeholder="Opcional"
+                                                value={custMaxTotal}
+                                                onChange={(e) => setCustMaxTotal(e.target.value)}
+                                            />
+                                        </div>
+                                        <div className="lizto-field">
+                                            <label>Servicio / Producto</label>
+                                            <input
+                                                type="text"
+                                                placeholder="Ej: Alisado Premium"
+                                                value={custServiceQuery}
+                                                onChange={(e) => setCustServiceQuery(e.target.value)}
+                                            />
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                                            <button
+                                                type="submit"
+                                                className="lizto-btn lizto-btn-primary"
+                                                disabled={custQuerying}
+                                                style={{ width: '100%' }}
+                                            >
+                                                {custQuerying ? (
+                                                    <>
+                                                        <RefreshCw size={15} className="lizto-spin" />
+                                                        Consultando...
+                                                    </>
+                                                ) : (
+                                                    'Consultar'
+                                                )}
+                                            </button>
+                                        </div>
+                                    </form>
+
+                                    <div className="lizto-presets">
+                                        <span>Rango rápido:</span>
+                                        <button type="button" className="lizto-chip" onClick={() => applyCustPreset(0)}>Hoy</button>
+                                        <button type="button" className="lizto-chip" onClick={() => applyCustPreset(7)}>Últimos 7 días</button>
+                                        <button type="button" className="lizto-chip" onClick={() => applyCustPreset(30)}>Últimos 30 días</button>
+                                        <button type="button" className="lizto-chip" onClick={() => applyCustPreset('month')}>Este mes</button>
+                                    </div>
+                                </section>
+
+                                {custData && (
+                                    <>
+                                        <section className="lizto-stats-grid">
+                                            <div className="lizto-stat">
+                                                <div className="lizto-stat-label">Clientes filtrados</div>
+                                                <div className="lizto-stat-value">{filteredCustomerSales.length}</div>
+                                            </div>
+                                            <div className="lizto-stat">
+                                                <div className="lizto-stat-label">Total facturado</div>
+                                                <div className="lizto-stat-value">{fmtMoney(custData.total_sales)}</div>
+                                            </div>
+                                            <div className="lizto-stat">
+                                                <div className="lizto-stat-label">Con WhatsApp</div>
+                                                <div className="lizto-stat-value">{custSelectableContacts.size}</div>
+                                            </div>
+                                        </section>
+
+                                        <section className="lizto-card">
+                                            <div className="lizto-toolbar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+                                                <div className="lizto-search-box" style={{ flex: 1, minWidth: 220 }}>
+                                                    <Search size={15} />
+                                                    <input
+                                                        type="text"
+                                                        placeholder="Filtrar en resultados por nombre, cédula, teléfono, servicio o especialista..."
+                                                        value={custLocalSearch}
+                                                        onChange={(e) => setCustLocalSearch(e.target.value)}
+                                                    />
+                                                </div>
+                                                {custSelectableContacts.size > 0 && (
+                                                    <button
+                                                        type="button"
+                                                        className="lizto-btn lizto-btn-outline lizto-btn-sm"
+                                                        onClick={toggleSelectAllCustVisible}
+                                                    >
+                                                        {allCustVisibleSelected ? 'Deseleccionar visibles' : `Seleccionar todos (${custSelectableContacts.size})`}
+                                                    </button>
+                                                )}
+                                            </div>
+
+                                            <div className="lizto-table-wrap">
+                                                <table className="lizto-table">
+                                                    <thead>
+                                                        <tr>
+                                                            <th style={{ width: 34 }}>
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={allCustVisibleSelected}
+                                                                    disabled={custSelectableContacts.size === 0}
+                                                                    onChange={toggleSelectAllCustVisible}
+                                                                />
+                                                            </th>
+                                                            <th style={{ width: 28 }}></th>
+                                                            <th>Cliente</th>
+                                                            <th>Teléfono / WhatsApp</th>
+                                                            <th>Última compra</th>
+                                                            <th>Servicios / Productos</th>
+                                                            <th>Especialistas</th>
+                                                            <th className="lizto-num">Total comprado</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        {filteredCustomerSales.length === 0 ? (
+                                                            <tr>
+                                                                <td colSpan={8} className="lizto-empty">
+                                                                    No hay clientes que coincidan con el filtro.
+                                                                </td>
+                                                            </tr>
+                                                        ) : (
+                                                            filteredCustomerSales.map((c) => {
+                                                                const phoneDigits = extractPhoneDigits(c);
+                                                                const isSelected = Boolean(phoneDigits && selectedContacts.has(phoneDigits));
+                                                                const isOpen = custExpandedIds.has(c.customer_id);
+                                                                return (
+                                                                    <React.Fragment key={c.customer_id}>
+                                                                        <tr
+                                                                            className={`lizto-row-clickable ${isSelected ? 'is-selected' : ''}`}
+                                                                            onClick={() => toggleCustExpand(c.customer_id)}
+                                                                        >
+                                                                            <td onClick={(e) => e.stopPropagation()}>
+                                                                                <input
+                                                                                    type="checkbox"
+                                                                                    checked={isSelected}
+                                                                                    disabled={!phoneDigits}
+                                                                                    onChange={() => toggleSelectContact(c)}
+                                                                                />
+                                                                            </td>
+                                                                            <td>
+                                                                                {isOpen ? <ChevronDown size={16} color="#64748b" /> : <ChevronRight size={16} color="#64748b" />}
+                                                                            </td>
+                                                                            <td>
+                                                                                <strong>{c.customer_name || 'Sin nombre'}</strong>
+                                                                                {c.customer_identification && (
+                                                                                    <span className="lizto-sub">ID: {c.customer_identification}</span>
+                                                                                )}
+                                                                            </td>
+                                                                            <td className="lizto-nowrap">
+                                                                                <div>{c.cellphone || '—'}</div>
+                                                                                {phoneDigits && onOpenConversation && (
+                                                                                    <div className="lizto-contact-actions" onClick={(e) => e.stopPropagation()}>
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            className="lizto-chat-btn"
+                                                                                            onClick={() => onOpenConversation(phoneDigits, c.customer_name)}
+                                                                                            title="Abrir conversación en el CRM"
+                                                                                        >
+                                                                                            <MessageSquare size={12} />
+                                                                                            Abrir chat
+                                                                                        </button>
+                                                                                    </div>
+                                                                                )}
+                                                                            </td>
+                                                                            <td className="lizto-nowrap">
+                                                                                {fmtDate(c.last_visit)}
+                                                                                <span className="lizto-sub">{c.transaction_count} factura{c.transaction_count !== 1 ? 's' : ''}</span>
+                                                                            </td>
+                                                                            <td style={{ maxWidth: 280 }}>{c.services_summary || '—'}</td>
+                                                                            <td>
+                                                                                {(c.specialists || []).map((sp) => (
+                                                                                    <span key={sp} className="lizto-tag">{sp}</span>
+                                                                                ))}
+                                                                            </td>
+                                                                            <td className="lizto-num">
+                                                                                <strong>{fmtMoney(c.total_spent)}</strong>
+                                                                            </td>
+                                                                        </tr>
+                                                                        {isOpen && (
+                                                                            <tr className="lizto-expand-row">
+                                                                                <td colSpan={8}>
+                                                                                    <table className="lizto-mini-table">
+                                                                                        <thead>
+                                                                                            <tr>
+                                                                                                <th>Fecha</th>
+                                                                                                <th>Tipo</th>
+                                                                                                <th>Servicio / Producto</th>
+                                                                                                <th>Especialista</th>
+                                                                                                <th className="lizto-num">Cant.</th>
+                                                                                                <th>Documento</th>
+                                                                                                <th className="lizto-num">Valor</th>
+                                                                                            </tr>
+                                                                                        </thead>
+                                                                                        <tbody>
+                                                                                            {(c.items || []).map((item, idx) => (
+                                                                                                <tr key={idx}>
+                                                                                                    <td className="lizto-nowrap">{fmtDate(item.date)}</td>
+                                                                                                    <td>{item.item_type}</td>
+                                                                                                    <td>{item.item_name}</td>
+                                                                                                    <td>{item.staff_name || '—'}</td>
+                                                                                                    <td className="lizto-num">{item.quantity}</td>
+                                                                                                    <td>{item.document || '—'}</td>
+                                                                                                    <td className="lizto-num">{fmtMoney(item.amount)}</td>
+                                                                                                </tr>
+                                                                                            ))}
+                                                                                        </tbody>
+                                                                                    </table>
+                                                                                </td>
+                                                                            </tr>
+                                                                        )}
+                                                                    </React.Fragment>
+                                                                );
+                                                            })
+                                                        )}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </section>
+                                    </>
+                                )}
+                            </>
+                        )}
 
                         {selectedContacts.size > 0 && (
                             <div className="lizto-selection-bar">

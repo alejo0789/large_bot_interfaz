@@ -730,7 +730,38 @@ router.get('/reports/cash-register-income', async (req, res) => {
     }
 });
 
-// GET /api/lizto/inventory/products
+// GET /api/lizto/reports/sales-by-customer
+router.get('/reports/sales-by-customer', async (req, res) => {
+    const scope = getScopeKey(req);
+    try {
+        const params = {
+            from: req.query.from,
+            to: req.query.to,
+            location_id: req.query.location_id,
+            min_total: req.query.min_total ?? 0,
+            service: req.query.service ?? '',
+            enrich_phones: req.query.enrich_phones ?? 'true'
+        };
+        if (req.query.max_total !== undefined && req.query.max_total !== '') {
+            params.max_total = req.query.max_total;
+        }
+        const result = await callMicroWithAutoRelogin(scope, {
+            method: 'get',
+            url: `${LIZTO_SERVICE_URL}/api/reports/sales-by-customer`,
+            params,
+            timeout: 180000
+        });
+        if (result.missingCredentials) {
+            return res.status(422).json({
+                error: 'Conecta tu cuenta de Lizto en Reportes Lizto para consultar ventas por cliente.',
+                needs_credentials: true
+            });
+        }
+        return res.json(result.resp.data);
+    } catch (err) {
+        return handleAxiosError(res, err);
+    }
+});
 async function fetchLiztoInventoryProducts(req, locationId = null, includeInactive = false) {
     const scope = getScopeKey(req);
     let effectiveScope = scope;

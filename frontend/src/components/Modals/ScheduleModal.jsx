@@ -420,13 +420,25 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         if (!locId) return;
         setLoadingMeta(true);
         try {
-            const [svcRes, billRes] = await Promise.all([
-                apiFetch(`/api/lizto/services?location_id=${encodeURIComponent(locId)}`),
+            const fetchServicesOnce = async () => {
+                const res = await apiFetch(`/api/lizto/services?location_id=${encodeURIComponent(locId)}`);
+                if (!res.ok) return null;
+                const json = await res.json();
+                return Array.isArray(json.items) ? json.items : [];
+            };
+
+            const [firstItems, billRes] = await Promise.all([
+                fetchServicesOnce().catch(() => null),
                 apiFetch(`/api/lizto/billing/meta?location_id=${encodeURIComponent(locId)}`)
             ]);
-            if (svcRes.ok) {
-                const svcJson = await svcRes.json();
-                const items = svcJson.items || [];
+
+            let items = firstItems;
+            if (!items || items.length === 0) {
+                await new Promise((r) => setTimeout(r, 600));
+                items = await fetchServicesOnce().catch(() => null);
+            }
+
+            if (items && items.length > 0) {
                 setServices(items);
                 const defaultCali = items.find((s) => String(s.name || '').toLowerCase().includes('corto/medio hasta la cintura'));
                 const alisado = items.find((s) => String(s.name || '').toLowerCase().includes('alisado'));
@@ -1031,9 +1043,20 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
 
                     {/* Service */}
                     <div>
-                        <label style={labelStyle}>
-                            Servicio {loadingMeta ? '(cargando...)' : selectedService ? `· ${selectedService.duration_minutes} min` : ''}
-                        </label>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <label style={labelStyle}>
+                                Servicio {loadingMeta ? '(cargando...)' : selectedService ? `· ${selectedService.duration_minutes} min` : ''}
+                            </label>
+                            {!loadingMeta && services.length === 0 && liztoReady && locationId && (
+                                <button
+                                    type="button"
+                                    onClick={() => loadLocationData(locationId)}
+                                    style={{ border: 'none', background: 'none', color: '#4f46e5', fontSize: '12px', fontWeight: 600, cursor: 'pointer', padding: 0, marginBottom: '4px' }}
+                                >
+                                    Reintentar cargar servicios
+                                </button>
+                            )}
+                        </div>
                         <select name="service_id" value={formData.service_id} onChange={handleChange} required style={inputStyle}>
                             <option value="">Selecciona un servicio...</option>
                             {services.map((s) => (
