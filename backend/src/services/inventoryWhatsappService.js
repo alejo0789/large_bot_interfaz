@@ -106,9 +106,11 @@ function parseMovementCommand(rawText) {
     const norm = normalizeText(text);
 
     const prefixes = [
-        'movimiento bodega a vitrina',
         'movimiento de bodega a vitrina',
-        'bodega a vitrina'
+        'movimiento bodega a vitrina',
+        'movimiento bodega vitrina',
+        'bodega a vitrina',
+        'bodega vitrina'
     ];
     let matchedPrefix = null;
     for (const p of prefixes) {
@@ -189,8 +191,10 @@ async function tryHandleMovementCommand({ dbPhone, messageText }) {
         );
         const authorized = authRows.find((r) => phoneMatches(r.phone, dbPhone));
         if (!authorized) {
+            console.log(`ℹ️ [InventoryWA] Comando ignorado: teléfono ${dbPhone} no autorizado`);
             return { handled: false }; // Ignore for non-authorized phones (normal customers)
         }
+        console.log(`📦 [InventoryWA] Procesando movimiento de ${authorized.user_name} (${dbPhone}): ${entries.length} ítems`);
 
         if (entries.length === 0) {
             await whatsappFactory.sendText(
