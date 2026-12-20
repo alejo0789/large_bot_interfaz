@@ -4,7 +4,22 @@ import { motion } from 'framer-motion';
 import apiFetch from '../../utils/api';
 
 // Helper functions for parsing natural text into standard API formats
-const monthMap = { enero: '01', febrero: '02', marzo: '03', abril: '04', mayo: '05', junio: '06', julio: '07', agosto: '08', septiembre: '09', octubre: '10', noviembre: '11', diciembre: '12' };
+const monthMap = {
+    enero: '01', ene: '01',
+    febrero: '02', feb: '02',
+    marzo: '03', mar: '03',
+    abril: '04', abr: '04',
+    mayo: '05', may: '05',
+    junio: '06', jun: '06',
+    julio: '07', jul: '07',
+    agosto: '08', ago: '08',
+    septiembre: '09', setiembre: '09', sept: '09', sep: '09',
+    octubre: '10', oct: '10',
+    noviembre: '11', nov: '11',
+    diciembre: '12', dic: '12'
+};
+
+const monthPattern = Object.keys(monthMap).sort((a, b) => b.length - a.length).join('|');
 
 const parseDateText = (text) => {
     if (!text) return '';
@@ -21,11 +36,11 @@ const parseDateText = (text) => {
         return `${y}-${m}-${d}`;
     }
 
-    const match = lowerText.match(/(\d{1,2})\s*(?:de)?\s*(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)/);
+    const match = lowerText.match(new RegExp(`(\\d{1,2})\\s*(?:de)?\\s*(${monthPattern})\\b(?:\\s*(?:de|del)?\\s*(\\d{4}))?`));
     if (match) {
         const d = match[1].padStart(2, '0');
         const m = monthMap[match[2]];
-        const y = new Date().getFullYear();
+        const y = match[3] || new Date().getFullYear();
         return `${y}-${m}-${d}`;
     }
     return '';
