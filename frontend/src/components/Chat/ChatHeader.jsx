@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowLeft, BarChart3, Phone, MoreVertical, User, Bot, UserCheck, Edit2 } from 'lucide-react';
+import { ArrowLeft, BarChart3, Phone, MoreVertical, User, Bot, UserCheck, Edit2, Calendar } from 'lucide-react';
 import EditContactModal from '../Sidebar/EditContactModal';
+import LiztoAgendaModal from '../Modals/LiztoAgendaModal';
 
 import apiFetch from '../../utils/api';
 
@@ -30,6 +31,7 @@ const ChatHeader = ({
     hideLead
 }) => {
     const [isEditOpen, setIsEditOpen] = useState(false);
+    const [isAgendaOpen, setIsAgendaOpen] = useState(false);
     // Helper para formatear LIDs largos (IDs internos de WA)
     const formatDisplayName = (name, phone) => {
         let nameToDisplay = name || phone || '';
@@ -217,44 +219,32 @@ const ChatHeader = ({
 
                 <div className="chat-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
                     
-                    {/* Daily Agendas Counter */}
-                    {/* Daily Agendas Counter (Subtle version) */}
-                    {!isMobile && agendasCount > 0 && (
-                        <div style={{
-                            display: 'flex',
+                    {/* Lizto Agenda Availability Button */}
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            setIsAgendaOpen(true);
+                        }}
+                        title="Ver agenda y disponibilidad en Lizto"
+                        style={{
+                            display: 'inline-flex',
                             alignItems: 'center',
                             gap: '6px',
-                            backgroundColor: 'var(--color-gray-100)',
-                            padding: '4px 10px',
+                            backgroundColor: '#eef2ff',
+                            color: '#4338ca',
+                            padding: isMobile ? '6px 8px' : '5px 10px',
                             borderRadius: '8px',
-                            border: '1px solid var(--color-gray-200)',
-                        }}>
-                            <div style={{
-                                backgroundColor: 'var(--color-primary)',
-                                color: 'white',
-                                width: '18px',
-                                height: '18px',
-                                borderRadius: '4px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: '11px',
-                                fontWeight: '700'
-                            }}>
-                                {agendasCount}
-                            </div>
-                            <span style={{ 
-                                fontSize: '11px', 
-                                fontWeight: 600, 
-                                color: 'var(--color-gray-600)',
-                                textTransform: 'uppercase',
-                                letterSpacing: '0.02em',
-                                whiteSpace: 'nowrap'
-                            }}>
-                                Agendas
-                            </span>
-                        </div>
-                    )}
+                            border: '1px solid #c7d2fe',
+                            cursor: 'pointer',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            whiteSpace: 'nowrap'
+                        }}
+                    >
+                        <Calendar size={14} />
+                        {!isMobile && <span>Agenda</span>}
+                    </button>
 
                     {/* AI Toggle */}
                     <div className="ai-toggle">
@@ -319,6 +309,12 @@ const ChatHeader = ({
                 initialName={displayName}
                 onSave={handleSaveName}
                 contactPhone={contact.phone}
+            />
+
+            {/* Lizto Agenda Availability Modal */}
+            <LiztoAgendaModal
+                isOpen={isAgendaOpen}
+                onClose={() => setIsAgendaOpen(false)}
             />
         </>
     );

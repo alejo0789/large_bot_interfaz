@@ -101,7 +101,7 @@ const GRID_END_HOUR = 20;
 const HOUR_HEIGHT = 44; // px per hour
 const GRID_HOURS = Array.from({ length: GRID_END_HOUR - GRID_START_HOUR }, (_, i) => GRID_START_HOUR + i);
 
-const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTime, selectedDuration, onPickSlot }) => {
+export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTime, selectedDuration, onPickSlot }) => {
     const totalHeight = GRID_HOURS.length * HOUR_HEIGHT;
     const reqStartMin = selectedTime ? timeToMinutes(selectedTime) : -1;
     const reqEndMin = reqStartMin >= 0 ? reqStartMin + Math.max(15, selectedDuration || 60) : -1;
@@ -485,49 +485,52 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         let horaText = '';
 
         if (initialData.messageText) {
-            const messageText = String(initialData.messageText).replace(/\*+/g, '');
+            const messageText = String(initialData.messageText)
+                .replace(/\*+/g, '')
+                .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
             const extractValue = (pattern) => {
                 const match = messageText.match(pattern);
                 return match ? match[1].trim() : '';
             };
 
-            const parsedNombre = extractValue(/Nombre Completo:\s*(.+)/i);
+            const parsedNombre = extractValue(/Nombre(?:\s+Completo)?:\s*(.+)/i);
             const parsedCedula = extractValue(/C[eé]dula:\s*(.+)/i);
             const parsedTelefono = extractValue(/Tel[eé]fono:\s*(.+)/i);
             const parsedCorreo = extractValue(/Correo:\s*(.+)/i);
-            const parsedFecha = extractValue(/Fecha de tu cita:\s*(.+)/i) || extractValue(/Fecha:\s*(.+)/i);
-            const parsedHora = extractValue(/Hora de tu cita:\s*(.+)/i) || extractValue(/Hora:\s*(.+)/i);
+            const parsedFecha = extractValue(/Fecha(?:\s+de\s+tu\s+cita)?:\s*(.+)/i);
+            const parsedHora = extractValue(/Hora(?:\s+de\s+tu\s+cita)?:\s*(.+)/i);
 
-            if (parsedNombre || parsedCedula || parsedTelefono || parsedCorreo || parsedFecha || parsedHora) {
-                if (parsedNombre) extractedName = parsedNombre;
-                if (parsedCedula) cedula = parsedCedula;
-                if (parsedTelefono) telefono = parsedTelefono;
-                if (parsedCorreo) correo = parsedCorreo;
-                if (parsedFecha) fechaText = parsedFecha;
-                if (parsedHora) horaText = parsedHora;
-            } else {
-                const lines = messageText.split('\n').map((l) => l.trim()).filter(Boolean);
-                if (lines.length >= 3) {
-                    extractedName = lines[0];
-                    correo = lines.find((l) => l.includes('@')) || '';
-                    const digitLines = lines.filter((l) => l.replace(/\D/g, '').length >= 7);
-                    if (digitLines.length >= 2) {
-                        cedula = digitLines[0].replace(/\D/g, '').trim();
-                        telefono = digitLines[1].replace(/\D/g, '').trim();
-                    } else if (digitLines.length === 1) {
-                        telefono = digitLines[0].replace(/\D/g, '').trim();
-                    }
-                    const monthsFilter = Object.keys(monthMap);
-                    const dateLine = lines.find((l) => monthsFilter.some((m) => l.toLowerCase().includes(m)) || l.includes('/'));
-                    if (dateLine) fechaText = dateLine;
-                    const timeLine = lines.find((l) => l.toLowerCase().includes('am') || l.toLowerCase().includes('pm') || /^\d{1,2}:\d{2}/.test(l));
-                    if (timeLine && timeLine !== dateLine) {
-                        horaText = timeLine;
-                    }
-                } else if (lines.length > 0) {
-                    extractedName = lines[0]?.slice(0, 50) || extractedName;
-                }
+            const lines = messageText.split('\n').map((l) => l.trim()).filter(Boolean);
+            const unlabeledLines = lines.filter(
+                (l) => !/^(Nombre(?:\s+Completo)?|C[eé]dula|Tel[eé]fono|Correo|Fecha(?:\s+de\s+tu\s+cita)?|Hora(?:\s+de\s+tu\s+cita)?):/i.test(l)
+            );
+            const monthsFilter = Object.keys(monthMap);
+            const isDateLine = (l) => monthsFilter.some((m) => l.toLowerCase().includes(m)) || /\d{1,2}[/-]\d{1,2}[/-]\d{2,4}/.test(l);
+            const isTimeLine = (l) => /\b(am|pm)\b/i.test(l) || /^\d{1,2}:\d{2}/.test(l);
+
+            const nameCandidate = unlabeledLines.find(
+                (l) => !l.includes('@') && l.replace(/\D/g, '').length < 6 && !isDateLine(l) && !isTimeLine(l)
+            );
+            const digitLines = unlabeledLines.filter((l) => l.replace(/\D/g, '').length >= 7);
+            const dateLine = unlabeledLines.find((l) => isDateLine(l));
+            const timeLine = unlabeledLines.find((l) => isTimeLine(l) && l !== dateLine);
+            const emailLine = unlabeledLines.find((l) => l.includes('@'));
+
+            if (parsedNombre) {
+                extractedName = parsedNombre;
+            } else if (nameCandidate) {
+                extractedName = nameCandidate.slice(0, 80);
             }
+
+            cedula = parsedCedula || (digitLines.length >= 2 ? digitLines[0].replace(/\D/g, '').trim() : '');
+            telefono = parsedTelefono || (
+                digitLines.length >= 2
+                    ? digitLines[1].replace(/\D/g, '').trim()
+                    : (digitLines.length === 1 ? digitLines[0].replace(/\D/g, '').trim() : '')
+            );
+            correo = parsedCorreo || emailLine || '';
+            fechaText = parsedFecha || dateLine || '';
+            horaText = parsedHora || timeLine || '';
         }
 
         const nextForm = {
