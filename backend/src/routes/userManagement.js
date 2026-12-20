@@ -171,6 +171,27 @@ router.delete('/users/:id', asyncHandler(async (req, res) => {
 }));
 
 // ─────────────────────────────────────────────
+// PUT /api/admin/users/:id/permissions
+// Update module permissions for a user
+// ─────────────────────────────────────────────
+router.put('/users/:id/permissions', asyncHandler(async (req, res) => {
+    const userId = req.params.id;
+    const { role: callerRole, id: callerId } = req.adminUser;
+    const permissions = req.body?.permissions;
+
+    if (!permissions || typeof permissions !== 'object') {
+        throw new AppError('Se requiere el objeto permissions', 400);
+    }
+
+    const result = await authService.updateUserPermissions(userId, permissions, callerRole, callerId);
+    if (!result.success) {
+        throw new AppError(result.error, result.code || 400);
+    }
+
+    res.json({ success: true, user: result.user });
+}));
+
+// ─────────────────────────────────────────────
 // POST /api/admin/tenants/test-connection
 // Test a DB URL before creating the sede (SUPER_ADMIN only)
 // Body: { dbUrl }

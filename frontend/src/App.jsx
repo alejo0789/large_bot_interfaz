@@ -30,6 +30,7 @@ import MainLayout from './components/MainLayout';
 import AIArea from './components/AI/AIArea';
 import Dashboard from './components/Dashboard/Dashboard';
 import PaymentsDashboard from './components/Dashboard/PaymentsDashboard';
+import InventoryDashboard from './components/Inventory/InventoryDashboard';
 import RemindersDashboard from './components/Dashboard/RemindersDashboard';
 import LiztoReports from './components/Lizto/LiztoReports';
 import BulkActionsBar from './components/Sidebar/BulkActionsBar';
@@ -137,6 +138,7 @@ const AuthenticatedApp = () => {
     const [showSettings, setShowSettings] = useState(false);
     const [showInstagramPosts, setShowInstagramPosts] = useState(false);
     const [verifyingMessageIds, setVerifyingMessageIds] = useState({});
+    const [pendingInventoryShifts, setPendingInventoryShifts] = useState([]);
     const [verificationResult, setVerificationResult] = useState(null);
     const [showScheduleModal, setShowScheduleModal] = useState(false);
     const [scheduleMessage, setScheduleMessage] = useState(null);
@@ -199,6 +201,23 @@ const AuthenticatedApp = () => {
     const { currentTenant } = useTenant();
     const hideLead = false; // Se mantiene visible para todas las sedes
     const isOfficialTenant = currentTenant?.whatsapp_provider === 'official';
+
+    const refreshPendingInventoryShifts = React.useCallback(async () => {
+        if (!user || !currentTenant) return;
+        try {
+            const res = await apiFetch('/api/inventory/shifts/pending-for-me');
+            if (res.ok) {
+                const data = await res.json();
+                setPendingInventoryShifts(Array.isArray(data?.items) ? data.items : []);
+            }
+        } catch (_) {}
+    }, [user, currentTenant]);
+
+    useEffect(() => {
+        refreshPendingInventoryShifts();
+        const timer = setInterval(refreshPendingInventoryShifts, 60000);
+        return () => clearInterval(timer);
+    }, [refreshPendingInventoryShifts]);
 
     // Socket connection
     const { socket, isConnected } = useSocket();
@@ -1755,8 +1774,58 @@ const AuthenticatedApp = () => {
                 onSubmit={handleScheduleSubmit}
             />
 
+            {pendingInventoryShifts.length > 0 && activeTab !== 'inventory' && (
+                <div style={{
+                    position: 'fixed',
+                    top: '14px',
+                    right: '20px',
+                    zIndex: 5500,
+                    maxWidth: '420px',
+                    backgroundColor: '#fffbeb',
+                    border: '2px solid #f59e0b',
+                    borderRadius: '12px',
+                    padding: '12px 14px',
+                    boxShadow: '0 10px 25px rgba(0,0,0,0.15)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px'
+                }}>
+                    <div style={{ fontWeight: 800, color: '#92400e', fontSize: '0.9rem' }}>
+                        📦 Relevo de Inventario Pendiente
+                    </div>
+                    <div style={{ fontSize: '0.82rem', color: '#78350f' }}>
+                        <strong>{pendingInventoryShifts[0].user_name}</strong> te entregó el turno. Por favor revisa el inventario y confirma que recibiste todo de acuerdo.
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('inventory')}
+                            style={{
+                                padding: '7px 14px',
+                                borderRadius: '8px',
+                                border: 'none',
+                                backgroundColor: '#059669',
+                                color: 'white',
+                                fontWeight: 700,
+                                fontSize: '0.82rem',
+                                cursor: 'pointer'
+                            }}
+                        >
+                            Abrir Inventario
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {activeTab === 'dashboard' && <Dashboard isMobile={isMobile} />}
             {activeTab === 'payments_dashboard' && <PaymentsDashboard isMobile={isMobile} />}
+            {activeTab === 'inventory' && (
+                <InventoryDashboard
+                    isMobile={isMobile}
+                    user={user}
+                    onPendingUpdated={refreshPendingInventoryShifts}
+                />
+            )}
             {activeTab === 'reminders' && (
                 <RemindersDashboard
                     isMobile={isMobile}

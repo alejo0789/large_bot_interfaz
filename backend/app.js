@@ -148,6 +148,7 @@ app.use('/api/wa-templates', jwtAuth, require('./src/routes/waTemplates'));
 app.use('/api/payments', jwtAuth, require('./src/routes/payments'));
 app.use('/api/payment-email', jwtAuth, paymentEmailRoutes.protectedRouter);
 app.use('/api/lizto', jwtAuth, require('./src/routes/lizto'));
+app.use('/api/inventory', jwtAuth, require('./src/routes/inventory'));
 app.use('/api/reminders', jwtAuth, require('./src/routes/reminders'));
 app.use('/api', jwtAuth, messageRoutes);
 

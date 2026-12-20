@@ -1,6 +1,18 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { dbManager } = require('../config/database');
+const { PERMISSION_KEYS, getEffectivePermissions } = require('../config/permissions');
+
+let permissionsColReady = false;
+async function ensurePermissionsColumn() {
+    if (permissionsColReady) return;
+    try {
+        await dbManager.masterPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions JSONB NOT NULL DEFAULT '{}'::jsonb`);
+        permissionsColReady = true;
+    } catch (e) {
+        console.warn('⚠️ Could not ensure users.permissions column:', e.message);
+    }
+}
 
 const JWT_SECRET = process.env.JWT_SECRET || 'chatbot_secret_key_change_in_production';
 if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
@@ -33,9 +45,10 @@ class AuthService {
     async login(username, password) {
         try {
             const masterPool = dbManager.masterPool;
+            await ensurePermissionsColumn();
 
             const { rows } = await masterPool.query(
-                `SELECT u.id, u.username, u.password_hash, u.full_name, u.email, u.role, u.is_active 
+                `SELECT u.id, u.username, u.password_hash, u.full_name, u.email, u.role, u.is_active, u.permissions 
                  FROM users u WHERE u.username = $1`,
                 [username]
             );
@@ -85,6 +98,7 @@ class AuthService {
                     name: user.full_name,
                     email: user.email,
                     role: user.role,
+                    permissions: getEffectivePermissions(user),
                     tenants: allowedTenants
                 }
             };
@@ -127,12 +141,14 @@ class AuthService {
 
     async getAgentById(id) {
         const masterPool = dbManager.masterPool;
+        await ensurePermissionsColumn();
         const { rows } = await masterPool.query(
-            'SELECT id, username, full_name as name, email, role, is_active FROM users WHERE id = $1',
+            'SELECT id, username, full_name as name, email, role, is_active, permissions FROM users WHERE id = $1',
             [id]
         );
         const user = rows[0];
         if (!user) return null;
+        user.permissions = getEffectivePermissions(user);
 
         let allowedTenants = [];
         if (user.role === 'SUPER_ADMIN') {
@@ -212,9 +228,10 @@ class AuthService {
     /** Get all users with sedes (SUPER_ADMIN) */
     async getAllUsersWithSedes() {
         const masterPool = dbManager.masterPool;
+        await ensurePermissionsColumn();
         const { rows } = await masterPool.query(`
             SELECT 
-                u.id, u.username, u.full_name as name, u.email, u.role, u.is_active,
+                u.id, u.username, u.full_name as name, u.email, u.role, u.is_active, u.permissions,
                 u.created_at, u.last_login,
                 COALESCE(
                     json_agg(json_build_object('id', t.id, 'name', t.name, 'slug', t.slug, 'whatsapp_provider', t.whatsapp_provider))
@@ -226,12 +243,13 @@ class AuthService {
             GROUP BY u.id
             ORDER BY u.full_name
         `);
-        return rows;
+        return rows.map((u) => ({ ...u, permissions: getEffectivePermissions(u) }));
     }
 
     /** Get users by sede (slug). SEDE_ADMIN restricted to their own sede. */
     async getUsersBySede(sedeSlug, callerRole, callerUserId) {
         const masterPool = dbManager.masterPool;
+        await ensurePermissionsColumn();
 
         const { rows: tenantRows } = await masterPool.query(
             'SELECT id, name, slug, whatsapp_provider FROM tenants WHERE slug = $1 AND is_active = TRUE', [sedeSlug]
@@ -247,14 +265,14 @@ class AuthService {
         }
 
         const { rows } = await masterPool.query(`
-            SELECT u.id, u.username, u.full_name as name, u.email, u.role, u.is_active, u.created_at, u.last_login
+            SELECT u.id, u.username, u.full_name as name, u.email, u.role, u.is_active, u.permissions, u.created_at, u.last_login
             FROM users u
             JOIN user_tenants ut ON u.id = ut.user_id
             WHERE ut.tenant_id = $1
             ORDER BY u.full_name
         `, [tenant.id]);
 
-        return { success: true, users: rows, sede: tenant };
+        return { success: true, users: rows.map((u) => ({ ...u, permissions: getEffectivePermissions(u) })), sede: tenant };
     }
 
     /** Create user and assign to sede */
@@ -432,6 +450,39 @@ class AuthService {
         } finally {
             client.release();
         }
+    }
+
+    /** Update granular module permissions for a user */
+    async updateUserPermissions(userId, permissions, callerRole, callerUserId) {
+        const masterPool = dbManager.masterPool;
+        await ensurePermissionsColumn();
+
+        if (callerRole === 'SEDE_ADMIN') {
+            const { rows: targetRows } = await masterPool.query('SELECT role FROM users WHERE id = $1', [userId]);
+            if (targetRows[0]?.role === 'SUPER_ADMIN') {
+                return { success: false, error: 'Sin permiso para modificar a un SUPER_ADMIN', code: 403 };
+            }
+            const { rows } = await masterPool.query(`
+                SELECT 1 FROM user_tenants ut1
+                JOIN user_tenants ut2 ON ut1.tenant_id = ut2.tenant_id
+                WHERE ut1.user_id = $1 AND ut2.user_id = $2
+            `, [callerUserId, userId]);
+            if (rows.length === 0) return { success: false, error: 'Sin permiso para modificar este usuario', code: 403 };
+        }
+
+        const sanitized = {};
+        for (const k of PERMISSION_KEYS) {
+            if (typeof permissions?.[k] === 'boolean') {
+                sanitized[k] = permissions[k];
+            }
+        }
+
+        const { rows } = await masterPool.query(
+            `UPDATE users SET permissions = $1::jsonb WHERE id = $2 RETURNING id, username, full_name as name, role, permissions`,
+            [JSON.stringify(sanitized), userId]
+        );
+        if (!rows[0]) return { success: false, error: 'Usuario no encontrado', code: 404 };
+        return { success: true, user: { ...rows[0], permissions: getEffectivePermissions(rows[0]) } };
     }
 
     /** Get all active tenants (for admin dropdowns) */

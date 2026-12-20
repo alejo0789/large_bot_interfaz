@@ -9,6 +9,7 @@ const conversationService = require('../services/conversationService');
 const whatsappFactory = require('../services/whatsappFactory');
 const n8nService = require('../services/n8nService');
 const appointmentReminderService = require('../services/appointmentReminderService');
+const inventoryWhatsappService = require('../services/inventoryWhatsappService');
 const { pool } = require('../config/database');
 const { normalizePhone, getPureDigits } = require('../utils/phoneUtils');
 const { tenantContext } = require('../utils/tenantContext');
@@ -339,8 +340,20 @@ router.post('/', async (req, res) => {
                 console.warn('⚠️ [OfficialWebk] Reminder confirm error:', err.message);
             }
 
+            let inventoryHandled = { handled: false };
+            if (!confirmationHandled && messageText) {
+                try {
+                    inventoryHandled = await inventoryWhatsappService.tryHandleMovementCommand({
+                        dbPhone,
+                        messageText
+                    });
+                } catch (err) {
+                    console.warn('⚠️ [OfficialWebk] Inventory command error:', err.message);
+                }
+            }
+
             // ── Forward to n8n for AI processing if enabled ──
-            if (!confirmationHandled && shouldActivateAI && currentState === 'ai_active') {
+            if (!confirmationHandled && !inventoryHandled.handled && shouldActivateAI && currentState === 'ai_active') {
                 try {
                     if (tenant?.n8n_webhook_url) {
                         console.log(`🤖 [OfficialWebk] AI enabled for ${dbPhone}, buffering message for N8N...`);

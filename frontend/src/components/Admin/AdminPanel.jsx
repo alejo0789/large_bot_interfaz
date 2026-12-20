@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import CreateSedeModal from './CreateSedeModal';
 import TenantAiConfigModal from './TenantAiConfigModal';
+import { PERMISSION_MODULES, getEffectivePermissions } from '../../utils/permissions';
 
 let envApiUrl = process.env.REACT_APP_API_URL;
 if (envApiUrl && envApiUrl.includes('localhost') && window.location.hostname !== 'localhost') {
@@ -640,6 +641,7 @@ const AdminPanel = ({ isMobile, onNavigateTab }) => {
     const [whatsappConfigTenant, setWhatsappConfigTenant] = useState(null); // tenant to configure
     const [aiConfigTenant, setAiConfigTenant] = useState(null);
     const [passwordTargetUser, setPasswordTargetUser] = useState(null);
+    const [permissionsTargetUser, setPermissionsTargetUser] = useState(null);
 
     const isSuperAdmin = user?.role === 'SUPER_ADMIN';
     const isSedeAdmin = user?.role === 'SEDE_ADMIN';
@@ -1084,6 +1086,13 @@ const AdminPanel = ({ isMobile, onNavigateTab }) => {
                                                         <Key size={14} /> Clave
                                                     </button>
                                                 )}
+                                                {u.role === 'OPERATOR' && (
+                                                    <button onClick={() => setPermissionsTargetUser(u)} title="Configurar permisos de módulos"
+                                                        style={{ background: '#ecfdf5', border: 'none', borderRadius: '7px', padding: '7px 10px', cursor: 'pointer', color: '#047857', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 600 }}
+                                                    >
+                                                        <Shield size={14} /> Permisos
+                                                    </button>
+                                                )}
                                                 {u.id !== user?.id ? (
                                                     <button onClick={() => setConfirmDelete(u.id)} title="Eliminar usuario"
                                                         style={{ background: '#fee2e2', border: 'none', borderRadius: '7px', padding: '7px 10px', cursor: 'pointer', color: '#dc2626', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 600 }}
@@ -1153,6 +1162,21 @@ const AdminPanel = ({ isMobile, onNavigateTab }) => {
                 </Portal>
             )}
 
+            {/* Modal permisos por usuario */}
+            {permissionsTargetUser && (
+                <Portal>
+                    <UserPermissionsModal
+                        targetUser={permissionsTargetUser}
+                        onClose={() => setPermissionsTargetUser(null)}
+                        onSaved={(updatedUser) => {
+                            setUsers(prev => prev.map(u => u.id === updatedUser.id ? { ...u, permissions: updatedUser.permissions } : u));
+                            setPermissionsTargetUser(null);
+                        }}
+                        showToast={showToast}
+                    />
+                </Portal>
+            )}
+
             {/* Modal WhatsApp config */}
             {whatsappConfigTenant && (
                 <Portal>
@@ -1182,6 +1206,92 @@ const AdminPanel = ({ isMobile, onNavigateTab }) => {
             )}
 
             <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+        </div>
+    );
+};
+
+const UserPermissionsModal = ({ targetUser, onClose, onSaved, showToast }) => {
+    const [perms, setPerms] = useState(() => getEffectivePermissions(targetUser));
+    const [saving, setSaving] = useState(false);
+
+    const handleSave = async () => {
+        setSaving(true);
+        try {
+            const token = sessionStorage.getItem('auth_token') || localStorage.getItem('auth_token');
+            const res = await fetch(`${API_URL}/api/admin/users/${targetUser.id}/permissions`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({ permissions: perms })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data?.error || 'Error guardando permisos');
+            showToast(`Permisos actualizados para ${targetUser.name || targetUser.username}`);
+            onSaved(data.user);
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(17, 24, 39, 0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '16px' }}>
+            <div style={{ backgroundColor: 'white', borderRadius: '14px', width: '100%', maxWidth: '480px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>
+                <div style={{ padding: '18px 20px', borderBottom: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div>
+                        <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: '#111827' }}>
+                            Permisos de {targetUser.name || targetUser.username}
+                        </h3>
+                        <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#6b7280' }}>
+                            Activa o desactiva los módulos a los que tiene acceso este operador.
+                        </p>
+                    </div>
+                    <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6b7280' }}>
+                        <X size={20} />
+                    </button>
+                </div>
+
+                <div style={{ padding: '14px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {PERMISSION_MODULES.map((m) => (
+                        <label
+                            key={m.key}
+                            style={{
+                                display: 'flex',
+                                alignItems: 'flex-start',
+                                gap: '10px',
+                                padding: '10px 12px',
+                                borderRadius: '10px',
+                                border: perms[m.key] ? '1px solid #6ee7b7' : '1px solid #e5e7eb',
+                                backgroundColor: perms[m.key] ? '#ecfdf5' : '#f9fafb',
+                                cursor: 'pointer'
+                            }}
+                        >
+                            <input
+                                type="checkbox"
+                                checked={Boolean(perms[m.key])}
+                                onChange={(e) => setPerms((p) => ({ ...p, [m.key]: e.target.checked }))}
+                                style={{ marginTop: '3px', width: '16px', height: '16px', accentColor: '#059669' }}
+                            />
+                            <div>
+                                <div style={{ fontSize: '13px', fontWeight: 700, color: '#111827' }}>{m.label}</div>
+                                <div style={{ fontSize: '11.5px', color: '#6b7280', marginTop: '2px' }}>{m.description}</div>
+                            </div>
+                        </label>
+                    ))}
+                </div>
+
+                <div style={{ padding: '14px 20px', borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                    <button onClick={onClose} style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #d1d5db', background: 'white', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>
+                        Cancelar
+                    </button>
+                    <button onClick={handleSave} disabled={saving} style={{ padding: '8px 16px', borderRadius: '8px', border: 'none', background: '#059669', color: 'white', cursor: 'pointer', fontSize: '13px', fontWeight: 700 }}>
+                        {saving ? 'Guardando...' : 'Guardar Permisos'}
+                    </button>
+                </div>
+            </div>
         </div>
     );
 };

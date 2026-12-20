@@ -1,5 +1,6 @@
 import React from 'react';
-import { MessageSquare, Brain, Settings, X, LogOut, Send, LayoutDashboard, Menu, ShieldCheck, FileText, FileSpreadsheet, Megaphone, CircleDollarSign, BellRing, BarChart3, LayoutGrid, ArrowLeft, Globe } from 'lucide-react';
+import { MessageSquare, Brain, Settings, X, LogOut, Send, LayoutDashboard, Menu, ShieldCheck, FileText, FileSpreadsheet, Megaphone, CircleDollarSign, BellRing, BarChart3, LayoutGrid, ArrowLeft, Globe, Package } from 'lucide-react';
+import { hasPermission } from '../../utils/permissions';
 
 const NavRail = ({ activeTab, onTabChange, isMobile, isOpen, onClose, onOpen, onLogout, onBulkMessage, isCollapsed, onToggleCollapse, user, isOfficialTenant }) => {
     const isAdmin = user?.role === 'SUPER_ADMIN' || user?.role === 'SEDE_ADMIN';
@@ -137,35 +138,52 @@ const NavRail = ({ activeTab, onTabChange, isMobile, isOpen, onClose, onOpen, on
                             onClick={() => { onTabChange('chat'); onClose(); }}
                             fullWidth
                         />
-                        <NavButton
-                            icon={<Brain />}
-                            label="Cerebro IA"
-                            active={activeTab === 'ai'}
-                            onClick={() => { onTabChange('ai'); onClose(); }}
-                            fullWidth
-                        />
-                        <NavButton
-                            icon={<LayoutDashboard />}
-                            label="Dashboard"
-                            active={activeTab === 'dashboard'}
-                            onClick={() => { onTabChange('dashboard'); onClose(); }}
-                            fullWidth
-                        />
-                        <NavButton
-                            icon={<FileSpreadsheet />}
-                            label="Reportes Lizto"
-                            active={activeTab === 'lizto_reports'}
-                            onClick={() => { onTabChange('lizto_reports'); onClose(); }}
-                            fullWidth
-                        />
-                        <NavButton
-                            icon={<Send />}
-                            label="Envío Masivo"
-                            active={false}
-                            onClick={() => { onTabChange('bulk'); onClose(); }}
-                            fullWidth
-                        />
-                        {isOfficialTenant && (
+                        {hasPermission(user, 'ai') && (
+                            <NavButton
+                                icon={<Brain />}
+                                label="Cerebro IA"
+                                active={activeTab === 'ai'}
+                                onClick={() => { onTabChange('ai'); onClose(); }}
+                                fullWidth
+                            />
+                        )}
+                        {hasPermission(user, 'dashboard') && (
+                            <NavButton
+                                icon={<LayoutDashboard />}
+                                label="Dashboard"
+                                active={activeTab === 'dashboard'}
+                                onClick={() => { onTabChange('dashboard'); onClose(); }}
+                                fullWidth
+                            />
+                        )}
+                        {hasPermission(user, 'lizto_reports') && (
+                            <NavButton
+                                icon={<FileSpreadsheet />}
+                                label="Reportes Lizto"
+                                active={activeTab === 'lizto_reports'}
+                                onClick={() => { onTabChange('lizto_reports'); onClose(); }}
+                                fullWidth
+                            />
+                        )}
+                        {(hasPermission(user, 'inventory_relevo') || hasPermission(user, 'inventory_bodega')) && (
+                            <NavButton
+                                icon={<Package />}
+                                label="Inventario"
+                                active={activeTab === 'inventory'}
+                                onClick={() => { onTabChange('inventory'); onClose(); }}
+                                fullWidth
+                            />
+                        )}
+                        {hasPermission(user, 'bulk') && (
+                            <NavButton
+                                icon={<Send />}
+                                label="Envío Masivo"
+                                active={false}
+                                onClick={() => { onTabChange('bulk'); onClose(); }}
+                                fullWidth
+                            />
+                        )}
+                        {isOfficialTenant && hasPermission(user, 'wa_templates') && (
                             <>
                                 <div style={{ marginTop: '16px', padding: '0 12px 8px 12px', fontSize: '0.75rem', fontWeight: 700, color: '#059669', textTransform: 'uppercase', letterSpacing: '0.05em' }}>API Oficial</div>
                                 <NavButton icon={<FileText />} label="Plantillas" active={activeTab === 'wa-templates'} onClick={() => { onTabChange('wa-templates'); onClose(); }} fullWidth officialStyle />
@@ -301,31 +319,47 @@ const NavRail = ({ activeTab, onTabChange, isMobile, isOpen, onClose, onOpen, on
                     active={activeTab === 'chat'}
                     onClick={() => onTabChange('chat')}
                 />
-                <NavButton
-                    icon={<Brain />}
-                    label="IA"
-                    active={activeTab === 'ai'}
-                    onClick={() => onTabChange('ai')}
-                />
-                <NavButton
-                    icon={<LayoutDashboard />}
-                    label="Panel"
-                    active={activeTab === 'dashboard'}
-                    onClick={() => onTabChange('dashboard')}
-                />
-                <NavButton
-                    icon={<FileSpreadsheet />}
-                    label="Lizto"
-                    active={activeTab === 'lizto_reports'}
-                    onClick={() => onTabChange('lizto_reports')}
-                />
-                <NavButton
-                    icon={<Send />}
-                    label="Masivos"
-                    active={false}
-                    onClick={() => onTabChange('bulk')}
-                />
-                {isOfficialTenant && (
+                {hasPermission(user, 'ai') && (
+                    <NavButton
+                        icon={<Brain />}
+                        label="IA"
+                        active={activeTab === 'ai'}
+                        onClick={() => onTabChange('ai')}
+                    />
+                )}
+                {hasPermission(user, 'dashboard') && (
+                    <NavButton
+                        icon={<LayoutDashboard />}
+                        label="Panel"
+                        active={activeTab === 'dashboard'}
+                        onClick={() => onTabChange('dashboard')}
+                    />
+                )}
+                {hasPermission(user, 'lizto_reports') && (
+                    <NavButton
+                        icon={<FileSpreadsheet />}
+                        label="Lizto"
+                        active={activeTab === 'lizto_reports'}
+                        onClick={() => onTabChange('lizto_reports')}
+                    />
+                )}
+                {(hasPermission(user, 'inventory_relevo') || hasPermission(user, 'inventory_bodega')) && (
+                    <NavButton
+                        icon={<Package />}
+                        label="Inventario"
+                        active={activeTab === 'inventory'}
+                        onClick={() => onTabChange('inventory')}
+                    />
+                )}
+                {hasPermission(user, 'bulk') && (
+                    <NavButton
+                        icon={<Send />}
+                        label="Masivos"
+                        active={false}
+                        onClick={() => onTabChange('bulk')}
+                    />
+                )}
+                {isOfficialTenant && hasPermission(user, 'wa_templates') && (
                     <>
                         <NavButton icon={<FileText />} label="Plantillas" active={activeTab === 'wa-templates'} onClick={() => onTabChange('wa-templates')} officialStyle />
                         <NavButton icon={<Megaphone />} label="Masivo" active={activeTab === 'wa-bulk'} onClick={() => onTabChange('wa-bulk')} officialStyle />

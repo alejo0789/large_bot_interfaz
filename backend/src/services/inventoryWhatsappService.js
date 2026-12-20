@@ -1,0 +1,301 @@
+/**
+ * Inventory WhatsApp Command Service
+ * Allows authorized phone numbers to move stock from Bodega -> Vitrina via WhatsApp.
+ * Example: "movimiento bodega a vitrina ambrosia 60 3 aurora 5 banao 3"
+ */
+const { pool } = require('../config/database');
+const { getPureDigits } = require('../utils/phoneUtils');
+const whatsappFactory = require('./whatsappFactory');
+
+function normalizeText(s) {
+    return String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function levenshtein(a, b) {
+    const m = a.length;
+    const n = b.length;
+    if (m === 0) return n;
+    if (n === 0) return m;
+    const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+    for (let i = 0; i <= m; i++) dp[i][0] = i;
+    for (let j = 0; j <= n; j++) dp[0][j] = j;
+    for (let i = 1; i <= m; i++) {
+        for (let j = 1; j <= n; j++) {
+            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+            dp[i][j] = Math.min(
+                dp[i - 1][j] + 1,
+                dp[i][j - 1] + 1,
+                dp[i - 1][j - 1] + cost
+            );
+        }
+    }
+    return dp[m][n];
+}
+
+function tokenSimilarity(qTok, pTok) {
+    if (qTok === pTok) return 1.0;
+    if (pTok.startsWith(qTok) || qTok.startsWith(pTok)) return 0.92;
+    const maxLen = Math.max(qTok.length, pTok.length);
+    if (maxLen <= 2) return 0;
+    const dist = levenshtein(qTok, pTok);
+    const ratio = 1 - dist / maxLen;
+    return ratio >= 0.65 ? ratio : 0;
+}
+
+function scoreProductMatch(queryRaw, productName) {
+    const qNorm = normalizeText(queryRaw);
+    const pNorm = normalizeText(productName);
+    if (!qNorm || !pNorm) return 0;
+    if (qNorm === pNorm) return 1.0;
+
+    // Exact substring match (e.g., "aurora" in "aurora frutal")
+    const qTokens = qNorm.split(' ').filter(Boolean);
+    const pTokens = pNorm.split(' ').filter(Boolean);
+    if (qTokens.length === 0 || pTokens.length === 0) return 0;
+
+    let totalScore = 0;
+    let matchedTokens = 0;
+
+    for (const qt of qTokens) {
+        let best = 0;
+        for (const pt of pTokens) {
+            const s = tokenSimilarity(qt, pt);
+            if (s > best) best = s;
+        }
+        // Also check concatenated product name (e.g. "60ml" vs "60 ml")
+        if (best < 0.8 && pNorm.replace(/\s+/g, '').includes(qt)) {
+            best = 0.88;
+        }
+        if (best > 0) matchedTokens++;
+        totalScore += best;
+    }
+
+    if (matchedTokens === 0) return 0;
+    const avgQueryCoverage = totalScore / qTokens.length;
+    // Slight preference for products with similar token count (so "aurora" prefers "AURORA FRUTAL" over "60 ML AURORA FRUTAL" unless "60" is in query)
+    const lengthPenalty = Math.abs(pTokens.length - qTokens.length) * 0.03;
+
+    // Mini 60ml vs full-size disambiguation:
+    // If query mentions "60", boost 60ml products; if query does NOT mention "60", slightly prefer full-size over 60ml.
+    const qCompact = qNorm.replace(/\s+/g, '');
+    const pCompact = pNorm.replace(/\s+/g, '');
+    const qHas60 = /\b60(?:ml)?\b/.test(qNorm) || qCompact.includes('60ml');
+    const pIs60 = /\b60\s*ml\b/.test(pNorm) || pCompact.includes('60ml');
+    let sizeBonus = 0;
+    if (qHas60 && pIs60) sizeBonus += 0.15;
+    if (!qHas60 && pIs60) sizeBonus -= 0.08;
+    if (pNorm.startsWith(qNorm)) sizeBonus += 0.05;
+
+    return Math.max(0, avgQueryCoverage - lengthPenalty + sizeBonus);
+}
+
+/**
+ * Parses a command like:
+ *   "movimiento bodega a vitrina ambrosia 60 3 aurora 5 banao 3"
+ * or multi-line:
+ *   "movimiento bodega a vitrina\nambrosia 60 3\naurora 5\nbanao 3"
+ */
+function parseMovementCommand(rawText) {
+    const text = String(rawText || '').trim();
+    const norm = normalizeText(text);
+
+    const prefixes = [
+        'movimiento bodega a vitrina',
+        'movimiento de bodega a vitrina',
+        'bodega a vitrina'
+    ];
+    let matchedPrefix = null;
+    for (const p of prefixes) {
+        if (norm.startsWith(p)) {
+            matchedPrefix = p;
+            break;
+        }
+    }
+    if (!matchedPrefix) return null;
+
+    // Strip the prefix from normalized text (preserving spaces)
+    const body = norm.slice(matchedPrefix.length).trim();
+    if (!body) return [];
+
+    // Split into blocks: each block ends with a standalone number (the quantity)
+    // followed by either end-of-string or a non-numeric word.
+    // Example: "ambrosia 60 3 aurora 5 banao 3" ->
+    //   1) "ambrosia 60" + qty 3
+    //   2) "aurora" + qty 5
+    //   3) "banao" + qty 3
+    const tokens = body.split(/\s+/).filter(Boolean);
+    const entries = [];
+    let currentWords = [];
+
+    for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
+        const isNum = /^\d+(?:[.,]\d+)?$/.test(tok);
+        const nextTok = tokens[i + 1];
+        const nextIsWord = nextTok !== undefined && !/^\d+(?:[.,]\d+)?$/.test(nextTok);
+        const isLast = i === tokens.length - 1;
+
+        if (isNum && currentWords.length > 0 && (isLast || nextIsWord)) {
+            const qty = Number(tok.replace(',', '.'));
+            entries.push({ query: currentWords.join(' '), quantity: qty });
+            currentWords = [];
+        } else {
+            currentWords.push(tok);
+        }
+    }
+
+    if (currentWords.length > 0) {
+        entries.push({ query: currentWords.join(' '), quantity: null });
+    }
+
+    return entries;
+}
+
+async function ensureWhatsappAuthTable() {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS inventory_whatsapp_auth (
+            id SERIAL PRIMARY KEY,
+            phone VARCHAR(30) NOT NULL UNIQUE,
+            user_id VARCHAR(120) NOT NULL,
+            user_name VARCHAR(255) NOT NULL,
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    `);
+}
+
+function phoneMatches(storedPhone, incomingPhone) {
+    const a = getPureDigits(storedPhone);
+    const b = getPureDigits(incomingPhone);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    // Handle 10-digit CO local vs 57+10-digit
+    return a.slice(-10) === b.slice(-10) && Math.min(a.length, b.length) >= 10;
+}
+
+async function tryHandleMovementCommand({ dbPhone, messageText }) {
+    const entries = parseMovementCommand(messageText);
+    if (entries === null) return { handled: false };
+
+    try {
+        await ensureWhatsappAuthTable();
+        const { rows: authRows } = await pool.query(
+            `SELECT * FROM inventory_whatsapp_auth WHERE is_active = TRUE`
+        );
+        const authorized = authRows.find((r) => phoneMatches(r.phone, dbPhone));
+        if (!authorized) {
+            return { handled: false }; // Ignore for non-authorized phones (normal customers)
+        }
+
+        if (entries.length === 0) {
+            await whatsappFactory.sendText(
+                dbPhone,
+                '⚠️ Indica los productos y cantidades. Ejemplo:\n*movimiento bodega a vitrina ambrosia 60 3 aurora 5 banano 3*'
+            );
+            return { handled: true };
+        }
+
+        const { rows: products } = await pool.query(
+            `SELECT product_id, product_name, sku, bodega_qty FROM inventory_bodega`
+        );
+
+        const moved = [];
+        const errors = [];
+
+        for (const entry of entries) {
+            if (!entry.quantity || entry.quantity <= 0) {
+                errors.push(`• *${entry.query}*: falta cantidad válida`);
+                continue;
+            }
+
+            let bestProd = null;
+            let bestScore = 0;
+            for (const p of products) {
+                const sc = scoreProductMatch(entry.query, p.product_name);
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    bestProd = p;
+                }
+            }
+
+            if (!bestProd || bestScore < 0.6) {
+                errors.push(`• *${entry.query}* (${entry.quantity}): producto no encontrado`);
+                continue;
+            }
+
+            const pid = Number(bestProd.product_id);
+            const qty = Math.round(entry.quantity * 100) / 100;
+
+            await pool.query('BEGIN');
+            try {
+                const { rows: curRows } = await pool.query(
+                    `SELECT bodega_qty, product_name, sku FROM inventory_bodega WHERE product_id = $1 FOR UPDATE`,
+                    [pid]
+                );
+                const bodegaBefore = Math.round(Number(curRows[0]?.bodega_qty ?? 0) * 100) / 100;
+                if (qty > bodegaBefore) {
+                    await pool.query('ROLLBACK');
+                    errors.push(`• *${bestProd.product_name}*: stock insuficiente en bodega (hay ${bodegaBefore}, pediste ${qty})`);
+                    continue;
+                }
+                const bodegaAfter = Math.round((bodegaBefore - qty) * 100) / 100;
+
+                await pool.query(
+                    `UPDATE inventory_bodega
+                     SET bodega_qty = $1, updated_by_id = $2, updated_by_name = $3, updated_at = NOW()
+                     WHERE product_id = $4`,
+                    [bodegaAfter, authorized.user_id, authorized.user_name, pid]
+                );
+
+                await pool.query(
+                    `INSERT INTO inventory_movements
+                     (product_id, product_name, sku, movement_type, quantity, bodega_before, bodega_after, note, user_id, user_name)
+                     VALUES ($1, $2, $3, 'traspaso_vitrina', $4, $5, $6, $7, $8, $9)`,
+                    [
+                        pid,
+                        bestProd.product_name,
+                        bestProd.sku || '',
+                        qty,
+                        bodegaBefore,
+                        bodegaAfter,
+                        `Movimiento por WhatsApp (${dbPhone})`,
+                        authorized.user_id,
+                        authorized.user_name
+                    ]
+                );
+
+                await pool.query('COMMIT');
+                moved.push(`• *${bestProd.product_name}*: -${qty} (Bodega: ${bodegaBefore} → ${bodegaAfter})`);
+            } catch (txErr) {
+                await pool.query('ROLLBACK');
+                errors.push(`• *${bestProd.product_name}*: error interno (${txErr.message})`);
+            }
+        }
+
+        const lines = [];
+        if (moved.length > 0) {
+            lines.push(`✅ *Movimiento Bodega → Vitrina* (${authorized.user_name}):\n${moved.join('\n')}`);
+        }
+        if (errors.length > 0) {
+            lines.push(`⚠️ *No se pudieron procesar:*\n${errors.join('\n')}`);
+        }
+
+        await whatsappFactory.sendText(dbPhone, lines.join('\n\n'));
+        return { handled: true, movedCount: moved.length, errorCount: errors.length };
+    } catch (err) {
+        console.error('❌ [InventoryWA] Error handling movement command:', err.message);
+        return { handled: false };
+    }
+}
+
+module.exports = {
+    ensureWhatsappAuthTable,
+    parseMovementCommand,
+    scoreProductMatch,
+    tryHandleMovementCommand
+};
