@@ -35,6 +35,14 @@ class WhatsappFactory {
         return this.getService().sendMessage(phone, message, replyMessageId);
     }
 
+    async sendButtons(phone, message, buttons = []) {
+        const svc = this.getService();
+        if (typeof svc.sendButtons === 'function') {
+            return svc.sendButtons(phone, message, buttons);
+        }
+        return svc.sendText(phone, message);
+    }
+
     async sendMedia(phone, mediaUrl, mediaType, caption, fileName) {
         return this.getService().sendMedia(phone, mediaUrl, mediaType, caption, fileName);
     }

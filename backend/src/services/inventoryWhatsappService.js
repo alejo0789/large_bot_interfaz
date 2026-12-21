@@ -121,38 +121,40 @@ function parseMovementCommand(rawText) {
     }
     if (!matchedPrefix) return null;
 
-    // Strip the prefix from normalized text (preserving spaces)
-    const body = norm.slice(matchedPrefix.length).trim();
-    if (!body) return [];
+    // Parse line-by-line so a line starting with "60 ml ..." doesn't merge with the previous line's quantity.
+    const rawLines = text.split(/\r?\n/).map((l) => normalizeText(l)).filter(Boolean);
+    if (rawLines.length === 0) return [];
 
-    // Split into blocks: each block ends with a standalone number (the quantity)
-    // followed by either end-of-string or a non-numeric word.
-    // Example: "ambrosia 60 3 aurora 5 banao 3" ->
-    //   1) "ambrosia 60" + qty 3
-    //   2) "aurora" + qty 5
-    //   3) "banao" + qty 3
-    const tokens = body.split(/\s+/).filter(Boolean);
+    // Strip the matched prefix from the beginning of the first line.
+    rawLines[0] = rawLines[0].slice(matchedPrefix.length).trim();
+    const lines = rawLines.filter(Boolean);
+    if (lines.length === 0) return [];
+
     const entries = [];
-    let currentWords = [];
+    for (const line of lines) {
+        const tokens = line.split(/\s+/).filter(Boolean);
+        let currentWords = [];
 
-    for (let i = 0; i < tokens.length; i++) {
-        const tok = tokens[i];
-        const isNum = /^\d+(?:[.,]\d+)?$/.test(tok);
-        const nextTok = tokens[i + 1];
-        const nextIsWord = nextTok !== undefined && !/^\d+(?:[.,]\d+)?$/.test(nextTok);
-        const isLast = i === tokens.length - 1;
+        for (let i = 0; i < tokens.length; i++) {
+            const tok = tokens[i];
+            const isNum = /^\d+(?:[.,]\d+)?$/.test(tok);
+            const nextTok = tokens[i + 1];
+            const nextIsWord = nextTok !== undefined && !/^\d+(?:[.,]\d+)?$/.test(nextTok);
+            const nextStartsMl = nextTok !== undefined && /^\d+$/.test(nextTok) && /^ml$/i.test(tokens[i + 2] || '');
+            const isLast = i === tokens.length - 1;
 
-        if (isNum && currentWords.length > 0 && (isLast || nextIsWord)) {
-            const qty = Number(tok.replace(',', '.'));
-            entries.push({ query: currentWords.join(' '), quantity: qty });
-            currentWords = [];
-        } else {
-            currentWords.push(tok);
+            if (isNum && currentWords.length > 0 && (isLast || nextIsWord || nextStartsMl)) {
+                const qty = Number(tok.replace(',', '.'));
+                entries.push({ query: currentWords.join(' '), quantity: qty });
+                currentWords = [];
+            } else {
+                currentWords.push(tok);
+            }
         }
-    }
 
-    if (currentWords.length > 0) {
-        entries.push({ query: currentWords.join(' '), quantity: null });
+        if (currentWords.length > 0) {
+            entries.push({ query: currentWords.join(' '), quantity: null });
+        }
     }
 
     return entries;
@@ -393,10 +395,19 @@ async function tryHandleMovementCommand({ dbPhone, messageText }) {
             lines.push(`⚠️ *No se pudieron procesar:*\n${errors.join('\n')}`);
         }
         if (validItems.length > 0) {
-            lines.push('Responde *CONFIRMAR* (o *SI*) para aplicar el movimiento, o *CANCELAR* para descartarlo.');
+            const promptText = lines.join('\n\n');
+            if (promptText.length <= 1000 && typeof whatsappFactory.sendButtons === 'function') {
+                await whatsappFactory.sendButtons(dbPhone, promptText, [
+                    { id: 'inv_confirm', title: '✅ Confirmar' },
+                    { id: 'inv_cancel', title: '❌ Cancelar' }
+                ]);
+            } else {
+                lines.push('Responde *CONFIRMAR* (o *SI*) para aplicar el movimiento, o *CANCELAR* para descartarlo.');
+                await whatsappFactory.sendText(dbPhone, lines.join('\n\n'));
+            }
+        } else {
+            await whatsappFactory.sendText(dbPhone, lines.join('\n\n'));
         }
-
-        await whatsappFactory.sendText(dbPhone, lines.join('\n\n'));
         return { handled: true, pending: validItems.length > 0, pendingCount: validItems.length, errorCount: errors.length };
     } catch (err) {
         console.error('❌ [InventoryWA] Error handling movement command:', err.message);

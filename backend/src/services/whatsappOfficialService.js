@@ -164,6 +164,65 @@ class WhatsappOfficialService {
     }
 
     /**
+     * Send interactive quick-reply buttons (up to 3 buttons, max 20 chars each, body max 1024 chars).
+     */
+    async sendButtons(phone, message, buttons = []) {
+        try {
+            const { phoneNumberId, accessToken } = this.getConfig();
+            if (!phoneNumberId || !accessToken) {
+                return { success: false, error: 'Missing Official WhatsApp credentials for this tenant' };
+            }
+
+            const recipientValue = String(phone || '').trim();
+            const isMetaUserId = /^[A-Za-z]{2}.[0-9]+$/.test(recipientValue);
+            const cleanNumber = this._cleanPhone(recipientValue);
+            if (!isMetaUserId && !cleanNumber) {
+                return { success: false, error: 'Missing valid phone or Meta recipient user_id' };
+            }
+
+            const textBody = String(message || '').trim();
+            if (!textBody || textBody.length > 1024 || !Array.isArray(buttons) || buttons.length === 0) {
+                return this.sendText(phone, textBody);
+            }
+
+            const url = `${this.baseUrl}/${phoneNumberId}/messages`;
+            const body = {
+                messaging_product: 'whatsapp',
+                recipient_type: 'individual',
+                ...(isMetaUserId ? { recipient: recipientValue } : { to: cleanNumber }),
+                type: 'interactive',
+                interactive: {
+                    type: 'button',
+                    body: { text: textBody },
+                    action: {
+                        buttons: buttons.slice(0, 3).map((b, idx) => ({
+                            type: 'reply',
+                            reply: {
+                                id: String(b.id || `btn_${idx}`).slice(0, 256),
+                                title: String(b.title || '').slice(0, 20)
+                            }
+                        }))
+                    }
+                }
+            };
+
+            console.log(`📡 [OfficialAPI] sendButtons → ${cleanNumber} | buttons=${buttons.length}`);
+            const { ok, data } = await this._post(url, body, accessToken);
+
+            if (ok) {
+                console.log(`✅ [OfficialAPI] Interactive buttons sent to ${cleanNumber} | wamid=${data?.messages?.[0]?.id}`);
+                return { success: true, data };
+            }
+
+            console.error('❌ [OfficialAPI] sendButtons failed, falling back to sendText:', JSON.stringify(data));
+            return this.sendText(phone, textBody);
+        } catch (error) {
+            console.error('❌ [OfficialAPI] sendButtons error:', error);
+            return this.sendText(phone, message);
+        }
+    }
+
+    /**
     /**
      * Upload media binary directly to Meta Cloud Media API to get a media_id.
      * This avoids Meta download errors when using external links (e.g. Content-Type mismatches).
