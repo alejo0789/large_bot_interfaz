@@ -116,6 +116,7 @@ async function ensureInventoryTables() {
     `);
 
     await pool.query(`ALTER TABLE inventory_shift_items ADD COLUMN IF NOT EXISTS note TEXT`);
+    await pool.query(`ALTER TABLE inventory_shift_items ADD COLUMN IF NOT EXISTS incoming_note TEXT`);
 
     await pool.query(`
         CREATE TABLE IF NOT EXISTS inventory_consumptions (
@@ -681,6 +682,7 @@ router.post('/shifts/:id/accept', async (req, res) => {
         const { userId, userName } = getUserInfo(req);
         const acceptanceNote = String(req.body?.acceptance_note || '').trim() || null;
         const acceptanceStatus = req.body?.with_observations ? 'recibido_con_observacion' : 'recibido';
+        const rawItemNotes = req.body?.item_notes;
 
         const { rows } = await pool.query(`
             UPDATE inventory_shifts
@@ -694,7 +696,26 @@ router.post('/shifts/:id/accept', async (req, res) => {
         `, [acceptanceStatus, userId, userName, acceptanceNote, shiftId]);
 
         if (!rows[0]) return res.status(404).json({ error: 'Relevo no encontrado.' });
-        return res.json({ ok: true, shift: rows[0] });
+
+        if (rawItemNotes && typeof rawItemNotes === 'object') {
+            const entries = Array.isArray(rawItemNotes)
+                ? rawItemNotes.map((it) => [Number(it?.id), String(it?.note || '').trim()])
+                : Object.entries(rawItemNotes).map(([k, v]) => [Number(k), String(v || '').trim()]);
+            for (const [itemId, noteText] of entries) {
+                if (itemId && noteText) {
+                    await pool.query(
+                        `UPDATE inventory_shift_items SET incoming_note = $1 WHERE id = $2 AND shift_id = $3`,
+                        [noteText, itemId, shiftId]
+                    );
+                }
+            }
+        }
+
+        const { rows: updatedItems } = await pool.query(
+            `SELECT * FROM inventory_shift_items WHERE shift_id = $1 ORDER BY id ASC`,
+            [shiftId]
+        );
+        return res.json({ ok: true, shift: rows[0], items: updatedItems });
     } catch (err) {
         console.error('❌ [Inventory] Error accepting shift:', err.message);
         return res.status(500).json({ error: err.message });

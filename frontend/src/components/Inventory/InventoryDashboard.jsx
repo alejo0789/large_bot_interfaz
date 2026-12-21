@@ -97,6 +97,7 @@ const InventoryDashboard = ({ isMobile, user, onPendingUpdated }) => {
     const [pendingForMe, setPendingForMe] = useState([]);
     const [acceptingId, setAcceptingId] = useState(null);
     const [acceptNote, setAcceptNote] = useState('');
+    const [incomingItemNotes, setIncomingItemNotes] = useState({});
     const [shiftNotes, setShiftNotes] = useState('');
     const [shiftOnlyWithStock, setShiftOnlyWithStock] = useState(true);
     const [shiftSaving, setShiftSaving] = useState(false);
@@ -322,8 +323,9 @@ const InventoryDashboard = ({ isMobile, user, onPendingUpdated }) => {
     };
 
     const handleAcceptShift = async (shiftId, withObservations = false) => {
-        if (withObservations && !acceptNote.trim()) {
-            alert('Por favor escribe una nota explicando qué no recibiste conforme.');
+        const hasAnyItemNote = Object.values(incomingItemNotes || {}).some((v) => String(v || '').trim().length > 0);
+        if (withObservations && !acceptNote.trim() && !hasAnyItemNote) {
+            alert('Por favor escribe una nota general o en algún producto explicando qué no recibiste conforme.');
             return;
         }
         setAcceptingId(shiftId);
@@ -333,16 +335,22 @@ const InventoryDashboard = ({ isMobile, user, onPendingUpdated }) => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     acceptance_note: acceptNote,
-                    with_observations: withObservations
+                    with_observations: withObservations,
+                    item_notes: incomingItemNotes
                 })
             });
             const data = await res.json();
             if (!res.ok) throw new Error(data?.error || 'Error confirmando recepción');
             setAcceptNote('');
+            setIncomingItemNotes({});
             await loadPendingForMe();
             await loadShifts();
             if (selectedShiftDetail?.shift?.id === shiftId) {
-                setSelectedShiftDetail((prev) => prev ? { ...prev, shift: data.shift } : null);
+                setSelectedShiftDetail((prev) => prev ? {
+                    ...prev,
+                    shift: data.shift,
+                    items: Array.isArray(data.items) ? data.items : prev.items
+                } : null);
             }
             onPendingUpdated?.();
         } catch (err) {
@@ -639,7 +647,10 @@ const InventoryDashboard = ({ isMobile, user, onPendingUpdated }) => {
         try {
             const res = await apiFetch(`/api/inventory/shifts/${shiftId}`);
             const data = await res.json();
-            if (res.ok) setSelectedShiftDetail(data);
+            if (res.ok) {
+                setIncomingItemNotes({});
+                setSelectedShiftDetail(data);
+            }
         } catch (_) {}
     };
 
@@ -1204,7 +1215,18 @@ const InventoryDashboard = ({ isMobile, user, onPendingUpdated }) => {
                                         <th style={{ padding: '10px 12px' }}>Producto</th>
                                         <th style={{ padding: '10px 12px', textAlign: 'right' }}>Bodega</th>
                                         <th style={{ padding: '10px 12px', textAlign: 'right' }}>Vitrina Esperada</th>
-                                        <th style={{ padding: '10px 12px', textAlign: 'right', width: '120px' }}>Vitrina Contada</th>
+                                        <th style={{
+                                            padding: '10px 12px',
+                                            textAlign: 'right',
+                                            width: '120px',
+                                            backgroundColor: '#e0e7ff',
+                                            color: '#312e81',
+                                            fontWeight: 800,
+                                            borderLeft: '2px solid #a5b4fc',
+                                            borderRight: '2px solid #a5b4fc'
+                                        }}>
+                                            Vitrina Contada
+                                        </th>
                                         <th style={{ padding: '10px 12px', textAlign: 'right' }}>Total Lizto</th>
                                         <th style={{ padding: '10px 12px', textAlign: 'right' }}>Diferencia</th>
                                         <th style={{ padding: '10px 12px', minWidth: '160px' }}>Notas</th>
@@ -1221,7 +1243,9 @@ const InventoryDashboard = ({ isMobile, user, onPendingUpdated }) => {
                                                 key={it.product_id}
                                                 style={{
                                                     borderBottom: '1px solid #f1f5f9',
-                                                    backgroundColor: hasMismatch ? '#fee2e2' : 'white'
+                                                    backgroundColor: hasMismatch ? '#fecaca' : 'white',
+                                                    borderLeft: hasMismatch ? '4px solid #dc2626' : '4px solid transparent',
+                                                    boxShadow: hasMismatch ? 'inset 0 1px 0 #f87171, inset 0 -1px 0 #f87171' : 'none'
                                                 }}
                                             >
                                                 <td style={{ padding: '9px 12px' }}>
@@ -2034,26 +2058,98 @@ const InventoryDashboard = ({ isMobile, user, onPendingUpdated }) => {
                                         <th style={{ padding: '8px 10px' }}>Producto</th>
                                         <th style={{ padding: '8px 10px', textAlign: 'right' }}>Bodega</th>
                                         <th style={{ padding: '8px 10px', textAlign: 'right' }}>Vitrina Esperada</th>
-                                        <th style={{ padding: '8px 10px', textAlign: 'right' }}>Vitrina Contada</th>
+                                        <th style={{
+                                            padding: '8px 10px',
+                                            textAlign: 'right',
+                                            backgroundColor: '#e0e7ff',
+                                            color: '#312e81',
+                                            fontWeight: 800,
+                                            borderLeft: '2px solid #a5b4fc',
+                                            borderRight: '2px solid #a5b4fc'
+                                        }}>
+                                            Vitrina Contada
+                                        </th>
                                         <th style={{ padding: '8px 10px', textAlign: 'right' }}>Total Lizto</th>
                                         <th style={{ padding: '8px 10px', textAlign: 'right' }}>Dif.</th>
-                                        <th style={{ padding: '8px 10px' }}>Notas</th>
+                                        <th style={{ padding: '8px 10px' }}>Notas entrega</th>
+                                        <th style={{ padding: '8px 10px', minWidth: '170px' }}>Obs. quien recibe</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {(selectedShiftDetail.items || []).map((it) => {
                                         const bad = Math.abs(Number(it.diferencia)) >= 0.01;
+                                        const isPendingReceipt = selectedShiftDetail.shift.acceptance_status === 'pendiente';
                                         return (
-                                            <tr key={it.id} style={{ borderBottom: '1px solid #f1f5f9', backgroundColor: bad ? '#fee2e2' : 'white' }}>
-                                                <td style={{ padding: '7px 10px', fontWeight: bad ? 700 : 500, color: bad ? '#991b1b' : '#0f172a' }}>{it.product_name}</td>
+                                            <tr
+                                                key={it.id}
+                                                style={{
+                                                    borderBottom: '1px solid #f1f5f9',
+                                                    backgroundColor: bad ? '#fecaca' : 'white',
+                                                    borderLeft: bad ? '4px solid #dc2626' : '4px solid transparent',
+                                                    boxShadow: bad ? 'inset 0 1px 0 #f87171, inset 0 -1px 0 #f87171' : 'none',
+                                                    color: bad ? '#7f1d1d' : '#0f172a',
+                                                    fontWeight: bad ? 700 : 400
+                                                }}
+                                            >
+                                                <td style={{ padding: '7px 10px', fontWeight: bad ? 800 : 500, color: bad ? '#7f1d1d' : '#0f172a' }}>{it.product_name}</td>
                                                 <td style={{ padding: '7px 10px', textAlign: 'right' }}>{it.bodega_crm}</td>
                                                 <td style={{ padding: '7px 10px', textAlign: 'right' }}>{it.vitrina_esperada}</td>
-                                                <td style={{ padding: '7px 10px', textAlign: 'right', fontWeight: 700 }}>{it.vitrina_contada}</td>
+                                                <td style={{
+                                                    padding: '7px 10px',
+                                                    textAlign: 'right',
+                                                    fontWeight: 800,
+                                                    fontSize: '0.9rem',
+                                                    backgroundColor: bad ? '#fca5a5' : '#eef2ff',
+                                                    color: bad ? '#7f1d1d' : '#312e81',
+                                                    borderLeft: '2px solid #a5b4fc',
+                                                    borderRight: '2px solid #a5b4fc'
+                                                }}>
+                                                    {it.vitrina_contada}
+                                                </td>
                                                 <td style={{ padding: '7px 10px', textAlign: 'right' }}>{it.lizto_total}</td>
-                                                <td style={{ padding: '7px 10px', textAlign: 'right', fontWeight: 800, color: bad ? '#dc2626' : '#059669' }}>
-                                                    {bad ? (Number(it.diferencia) > 0 ? `+${it.diferencia}` : it.diferencia) : '0'}
+                                                <td style={{ padding: '7px 10px', textAlign: 'right', fontWeight: 800 }}>
+                                                    {bad ? (
+                                                        <span style={{
+                                                            display: 'inline-block',
+                                                            padding: '2px 8px',
+                                                            borderRadius: '999px',
+                                                            backgroundColor: '#dc2626',
+                                                            color: 'white',
+                                                            fontSize: '0.78rem',
+                                                            fontWeight: 800
+                                                        }}>
+                                                            {Number(it.diferencia) > 0 ? `+${it.diferencia}` : it.diferencia}
+                                                        </span>
+                                                    ) : (
+                                                        <span style={{ color: '#059669' }}>0</span>
+                                                    )}
                                                 </td>
                                                 <td style={{ padding: '7px 10px', color: '#475569' }}>{it.note || '—'}</td>
+                                                <td style={{ padding: '6px 10px' }}>
+                                                    {isPendingReceipt ? (
+                                                        <input
+                                                            type="text"
+                                                            placeholder="Nota al recibir..."
+                                                            value={incomingItemNotes[it.id] || ''}
+                                                            onChange={(e) => setIncomingItemNotes((prev) => ({
+                                                                ...prev,
+                                                                [it.id]: e.target.value
+                                                            }))}
+                                                            style={{
+                                                                width: '100%',
+                                                                padding: '5px 8px',
+                                                                borderRadius: '6px',
+                                                                border: '1px solid #cbd5e1',
+                                                                fontSize: '0.8rem',
+                                                                boxSizing: 'border-box'
+                                                            }}
+                                                        />
+                                                    ) : (
+                                                        <span style={{ color: it.incoming_note ? '#9a3412' : '#94a3b8', fontWeight: it.incoming_note ? 600 : 400 }}>
+                                                            {it.incoming_note || '—'}
+                                                        </span>
+                                                    )}
+                                                </td>
                                             </tr>
                                         );
                                     })}
