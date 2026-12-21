@@ -28,6 +28,8 @@ const ChatHeader = ({
     trackingCampaignName,
     onNameUpdated,   // optional callback: (phone, newName) => void
     agendasCount = 0, // New prop for agenda counter
+    onToggleAgenda,
+    agendaOpen = false,
     hideLead
 }) => {
     const [isEditOpen, setIsEditOpen] = useState(false);
@@ -224,18 +226,22 @@ const ChatHeader = ({
                         type="button"
                         onClick={(e) => {
                             e.stopPropagation();
-                            setIsAgendaOpen(true);
+                            if (typeof onToggleAgenda === 'function') {
+                                onToggleAgenda();
+                            } else {
+                                setIsAgendaOpen(true);
+                            }
                         }}
-                        title="Ver agenda y disponibilidad en Lizto"
+                        title={agendaOpen ? 'Ocultar agenda de Lizto' : 'Ver agenda y disponibilidad en Lizto'}
                         style={{
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: '6px',
-                            backgroundColor: '#eef2ff',
-                            color: '#4338ca',
+                            backgroundColor: agendaOpen ? '#4f46e5' : '#eef2ff',
+                            color: agendaOpen ? '#ffffff' : '#4338ca',
                             padding: isMobile ? '6px 8px' : '5px 10px',
                             borderRadius: '8px',
-                            border: '1px solid #c7d2fe',
+                            border: `1px solid ${agendaOpen ? '#4f46e5' : '#c7d2fe'}`,
                             cursor: 'pointer',
                             fontSize: '12px',
                             fontWeight: 600,

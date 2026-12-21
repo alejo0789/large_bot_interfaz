@@ -18,7 +18,7 @@ const addDaysIso = (isoDate, delta) => {
     return dt.toISOString().slice(0, 10);
 };
 
-const LiztoAgendaModal = ({ isOpen, onClose }) => {
+const LiztoAgendaModal = ({ isOpen, onClose, inline = false, onSelectSlot }) => {
     const [date, setDate] = useState(() => getColombiaTodayIso());
     const [locations, setLocations] = useState([]);
     const [locationId, setLocationId] = useState('');
@@ -26,6 +26,45 @@ const LiztoAgendaModal = ({ isOpen, onClose }) => {
     const [loading, setLoading] = useState(false);
     const [statusLoading, setStatusLoading] = useState(false);
     const [errorMsg, setErrorMsg] = useState('');
+    const [panelWidth, setPanelWidth] = useState(() => {
+        try {
+            const saved = Number(localStorage.getItem('lizto_agenda_panel_width'));
+            if (Number.isFinite(saved) && saved >= 320 && saved <= 1100) return saved;
+        } catch (_) {}
+        return 480;
+    });
+    const [isResizing, setIsResizing] = useState(false);
+
+    const handleStartResize = useCallback((e) => {
+        e.preventDefault();
+        const startX = e.clientX;
+        const startWidth = panelWidth;
+        setIsResizing(true);
+        const prevUserSelect = document.body.style.userSelect;
+        document.body.style.userSelect = 'none';
+
+        const onMouseMove = (moveEv) => {
+            const maxAllowed = Math.max(360, Math.floor(window.innerWidth * 0.72));
+            const next = Math.min(maxAllowed, Math.max(300, startWidth + (startX - moveEv.clientX)));
+            setPanelWidth(next);
+        };
+
+        const onMouseUp = () => {
+            setIsResizing(false);
+            document.body.style.userSelect = prevUserSelect;
+            window.removeEventListener('mousemove', onMouseMove);
+            window.removeEventListener('mouseup', onMouseUp);
+            setPanelWidth((cur) => {
+                try {
+                    localStorage.setItem('lizto_agenda_panel_width', String(cur));
+                } catch (_) {}
+                return cur;
+            });
+        };
+
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('mouseup', onMouseUp);
+    }, [panelWidth]);
 
     const fetchAvailability = useCallback(async (targetDate, targetLoc) => {
         if (!targetDate || !targetLoc) return;
@@ -96,34 +135,53 @@ const LiztoAgendaModal = ({ isOpen, onClose }) => {
     const todayIso = getColombiaTodayIso();
     const tomorrowIso = addDaysIso(todayIso, 1);
 
-    return (
+    const panelCard = (
         <div
-            onClick={onClose}
+            onClick={(e) => e.stopPropagation()}
             style={{
-                position: 'fixed',
-                inset: 0,
-                backgroundColor: 'rgba(15, 23, 42, 0.5)',
+                position: 'relative',
+                backgroundColor: '#ffffff',
+                borderRadius: inline ? 0 : '12px',
+                borderLeft: inline ? '1px solid #e2e8f0' : 'none',
+                width: inline ? `${panelWidth}px` : '100%',
+                minWidth: inline ? '300px' : undefined,
+                maxWidth: inline ? '72vw' : '960px',
+                height: inline ? '100%' : undefined,
+                maxHeight: inline ? '100%' : '86vh',
+                flexShrink: inline ? 0 : undefined,
                 display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                zIndex: 9999,
-                padding: '14px'
+                flexDirection: 'column',
+                boxShadow: inline ? '-4px 0 18px rgba(15, 23, 42, 0.06)' : '0 24px 50px rgba(15, 23, 42, 0.25)',
+                overflow: 'hidden'
             }}
         >
-            <div
-                onClick={(e) => e.stopPropagation()}
-                style={{
-                    backgroundColor: '#ffffff',
-                    borderRadius: '12px',
-                    width: '100%',
-                    maxWidth: '960px',
-                    maxHeight: '86vh',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    boxShadow: '0 24px 50px rgba(15, 23, 42, 0.25)',
-                    overflow: 'hidden'
-                }}
-            >
+            {inline && (
+                <div
+                    onMouseDown={handleStartResize}
+                    onDoubleClick={() => {
+                        setPanelWidth(480);
+                        try { localStorage.setItem('lizto_agenda_panel_width', '480'); } catch (_) {}
+                    }}
+                    title="Arrastra para ampliar o reducir el panel (doble clic para restablecer)"
+                    style={{
+                        position: 'absolute',
+                        left: 0,
+                        top: 0,
+                        bottom: 0,
+                        width: '7px',
+                        cursor: 'col-resize',
+                        zIndex: 20,
+                        backgroundColor: isResizing ? 'rgba(79, 70, 229, 0.25)' : 'transparent',
+                        transition: 'background-color 0.15s'
+                    }}
+                    onMouseEnter={(e) => {
+                        if (!isResizing) e.currentTarget.style.backgroundColor = 'rgba(79, 70, 229, 0.14)';
+                    }}
+                    onMouseLeave={(e) => {
+                        if (!isResizing) e.currentTarget.style.backgroundColor = 'transparent';
+                    }}
+                />
+            )}
                 {/* Compact Single-Row Top Bar */}
                 <div style={{
                     padding: '8px 12px',
@@ -332,6 +390,12 @@ const LiztoAgendaModal = ({ isOpen, onClose }) => {
                             selectedStaffId=""
                             selectedTime=""
                             selectedDuration={60}
+                            onPickSlot={onSelectSlot ? (sid, slotTime) => onSelectSlot({
+                                date,
+                                time: slotTime,
+                                specialistId: String(sid),
+                                locationId
+                            }) : undefined}
                         />
                     ) : !errorMsg ? (
                         <div style={{ padding: '48px 16px', textAlign: 'center', color: '#64748b', fontSize: '13.5px' }}>
@@ -340,6 +404,25 @@ const LiztoAgendaModal = ({ isOpen, onClose }) => {
                     ) : null}
                 </div>
             </div>
+    );
+
+    if (inline) return panelCard;
+
+    return (
+        <div
+            onClick={onClose}
+            style={{
+                position: 'fixed',
+                inset: 0,
+                backgroundColor: 'rgba(15, 23, 42, 0.5)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                zIndex: 9999,
+                padding: '14px'
+            }}
+        >
+            {panelCard}
         </div>
     );
 };

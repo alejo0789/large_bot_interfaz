@@ -366,6 +366,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
 
     // Availability
     const [especialistas, setEspecialistas] = useState([]);
+    const [showVerLibresGrid, setShowVerLibresGrid] = useState(false);
     const [isLoadingEspecialistas, setIsLoadingEspecialistas] = useState(false);
 
     // Status
@@ -536,21 +537,22 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         const nextForm = {
             nombre: extractedName,
             cedula,
-            telefono,
+            telefono: telefono || String(initialData.contactPhone || '').replace(/^57(?=\d{10}$)/, ''),
             correo,
             service_id: '',
             abono: 'si',
             valor: '20000',
             pay_method_id: '',
             voucher_category_id: '',
-            fecha: parseDateText(fechaText),
-            hora: parseTimeText(horaText),
+            fecha: initialData.presetFecha || parseDateText(fechaText),
+            hora: initialData.presetHora || parseTimeText(horaText),
             referencia: '',
-            especialista_id: '',
+            especialista_id: initialData.presetEspecialistaId ? String(initialData.presetEspecialistaId) : '',
             ignore_schedule: false
         };
         setFormData(nextForm);
         setEspecialistas([]);
+        setShowVerLibresGrid(false);
         setErrorMsg('');
         setInfoMsg('');
         setStepResults(null);
@@ -572,11 +574,26 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                 setLiztoReady(true);
                 const locs = json.locations || [];
                 setLocations(locs);
-                const defLoc = String(json.default_location_id || locs[0]?.id || '');
+                const defLoc = String(initialData.presetLocationId || json.default_location_id || locs[0]?.id || '');
                 setLocationId(defLoc);
                 if (defLoc) {
                     await loadLocationData(defLoc);
-                    const lookupQ = cedula || telefono || extractedName;
+                    if (initialData.presetFecha && initialData.presetHora) {
+                        try {
+                            const avParams = new URLSearchParams({
+                                date: initialData.presetFecha,
+                                time: initialData.presetHora,
+                                duration_minutes: '60',
+                                location_id: defLoc
+                            });
+                            const avRes = await apiFetch(`/api/lizto/calendar/availability?${avParams.toString()}`);
+                            if (avRes.ok) {
+                                const avJson = await avRes.json();
+                                setEspecialistas(Array.isArray(avJson.staff) ? avJson.staff : []);
+                            }
+                        } catch (_) {}
+                    }
+                    const lookupQ = cedula || telefono || initialData.contactPhone || extractedName;
                     if (lookupQ) {
                         searchCustomerInLizto(lookupQ, defLoc);
                     }
@@ -644,6 +661,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
             }
             const list = json.staff || [];
             setEspecialistas(list);
+            setShowVerLibresGrid(true);
             const firstFree = list.find((s) => s.available) || list[0];
             if (firstFree) {
                 setFormData((prev) => ({ ...prev, especialista_id: String(firstFree.id) }));
@@ -804,7 +822,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
 
     if (!isOpen) return null;
 
-    const showCalendarPanel = especialistas.length > 0 && !bookingSuccess;
+    const showCalendarPanel = showVerLibresGrid && especialistas.length > 0 && !bookingSuccess;
 
     return (
         <div

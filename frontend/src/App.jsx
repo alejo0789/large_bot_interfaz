@@ -26,6 +26,7 @@ import N8NTestChat from './components/Testing/N8NTestChat';
 import EditContactModal from './components/Sidebar/EditContactModal';
 import SettingsModal from './components/Settings/SettingsModal';
 import ScheduleModal from './components/Modals/ScheduleModal';
+import LiztoAgendaModal from './components/Modals/LiztoAgendaModal';
 import MainLayout from './components/MainLayout';
 import AIArea from './components/AI/AIArea';
 import Dashboard from './components/Dashboard/Dashboard';
@@ -162,6 +163,7 @@ const AuthenticatedApp = () => {
 
     const [showCelebration, setShowCelebration] = useState(false);
     const [agendasCount, setAgendasCount] = useState(0);
+    const [showLiztoAgendaPanel, setShowLiztoAgendaPanel] = useState(false);
 
     // Multi-selection state
     const [selectedConversationIds, setSelectedConversationIds] = useState([]);
@@ -1536,6 +1538,14 @@ const AuthenticatedApp = () => {
                                 trackingCampaignName={trackingReturnCampaign?.campaign_name || trackingReturnCampaign?.template_name}
                                 onNameUpdated={(phone, newName) => updateConversationLocal(phone, { contact: { name: newName } })}
                                 agendasCount={agendasCount}
+                                onToggleAgenda={() => {
+                                    setShowLiztoAgendaPanel((prev) => {
+                                        const next = !prev;
+                                        if (next) setIsRailCollapsed(true);
+                                        return next;
+                                    });
+                                }}
+                                agendaOpen={showLiztoAgendaPanel}
                             />
 
                             {/* Tags bar */}
@@ -1690,6 +1700,24 @@ const AuthenticatedApp = () => {
                         </div>
                     )}
                 </div>
+
+                {showLiztoAgendaPanel && (
+                    <LiztoAgendaModal
+                        isOpen={showLiztoAgendaPanel}
+                        inline={!isMobile}
+                        onClose={() => setShowLiztoAgendaPanel(false)}
+                        onSelectSlot={(slot) => {
+                            setScheduleMessage({
+                                text: '',
+                                presetFecha: slot.date,
+                                presetHora: slot.time,
+                                presetEspecialistaId: slot.specialistId,
+                                presetLocationId: slot.locationId
+                            });
+                            setShowScheduleModal(true);
+                        }}
+                    />
+                )}
             </div >
 
 
@@ -1768,7 +1796,12 @@ const AuthenticatedApp = () => {
                 initialData={
                     scheduleMessage ? {
                         messageText: scheduleMessage.text,
-                        contactName: selectedConversation?.contact?.name
+                        contactName: selectedConversation?.contact?.name,
+                        contactPhone: selectedConversation?.contact?.phone,
+                        presetFecha: scheduleMessage.presetFecha,
+                        presetHora: scheduleMessage.presetHora,
+                        presetEspecialistaId: scheduleMessage.presetEspecialistaId,
+                        presetLocationId: scheduleMessage.presetLocationId
                     } : null
                 }
                 onSubmit={handleScheduleSubmit}
