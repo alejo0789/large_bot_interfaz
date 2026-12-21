@@ -50,6 +50,8 @@ test('corrects general Spanish typos via nspell dictionary without manual word l
 
     expect(correctLastWord('comunicazión ', 13)).toEqual({ text: 'comunicación ', cursor: 13 });
     expect(correctLastWord('me entiendex ', 13)).toEqual({ text: 'me entiendes ', cursor: 13 });
+    expect(correctLastWord('segun ', 6)).toEqual({ text: 'según ', cursor: 6 });
+    expect(correctLastWord('podria ', 7)).toEqual({ text: 'podría ', cursor: 7 });
     expect(correctLastWord('keratina ', 9)).toEqual({ text: 'keratina ', cursor: 9 });
     expect(correctLastWord('lizto ', 6)).toEqual({ text: 'lizto ', cursor: 6 });
 });

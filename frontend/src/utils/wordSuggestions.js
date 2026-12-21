@@ -168,6 +168,14 @@ function isQwertyNeighbor(a, b) {
     return Boolean(QWERTY_NEIGHBORS[la]?.includes(lb));
 }
 
+const PHONETIC_PAIRS = new Set([
+    'bv', 'vb', 'cs', 'sc', 'cz', 'zc', 'sz', 'zs', 'gj', 'jg', 'iy', 'yi', 'kq', 'qk', 'kc', 'ck'
+]);
+
+function isPhoneticPair(a, b) {
+    return PHONETIC_PAIRS.has(a.toLowerCase() + b.toLowerCase());
+}
+
 function findNspellTypo(original) {
     if (!spanishSpell) return null;
     if (original !== original.toLowerCase() || original.length < 5) return null;
@@ -177,31 +185,47 @@ function findNspellTypo(original) {
     if (!Array.isArray(suggestions) || suggestions.length === 0) return null;
 
     const normOrig = normalize(original);
+
+    // 1. Highest confidence: exact same letters, only missing/wrong accent (e.g., "segun" -> "según", "podria" -> "podría")
+    const accentMatch = suggestions.find((cand) => cand && !/\s/.test(cand) && normalize(cand) === normOrig);
+    if (accentMatch) return accentMatch;
+
+    // 2. For letter-changing typos, require >= 6 chars and a high-confidence match
+    //    (Spanish phonetic swap like b/v, s/c/z, QWERTY adjacent key, or unique single suggestion).
+    if (original.length < 6 && suggestions.length > 1) return null;
+
+    const dist1Cands = suggestions.filter(
+        (cand) => cand && !/\s/.test(cand) && editDistance1(normOrig, normalize(cand)) === 1
+    );
+    if (dist1Cands.length === 0) return null;
+
     let best = null;
-    let bestRank = -1;
+    let bestRank = 0;
 
-    for (const cand of suggestions) {
-        if (!cand || /\s/.test(cand)) continue;
+    for (const cand of dist1Cands) {
         const normCand = normalize(cand);
-        if (editDistance1(normOrig, normCand) !== 1) continue;
+        let rank = 0;
 
-        let rank = 1;
-        if (cand.length === original.length) {
-            rank += 2;
-            for (let i = 0; i < original.length; i++) {
-                if (original[i] !== cand[i] && isQwertyNeighbor(original[i], cand[i])) {
-                    rank += 2;
+        if (normCand.length === normOrig.length) {
+            for (let i = 0; i < normOrig.length; i++) {
+                if (normOrig[i] !== normCand[i]) {
+                    if (isPhoneticPair(normOrig[i], normCand[i])) rank = Math.max(rank, 50);
+                    else if (isQwertyNeighbor(normOrig[i], normCand[i])) rank = Math.max(rank, 40);
                     break;
                 }
             }
+        } else if (dist1Cands.length === 1 && suggestions.length === 1) {
+            // Only 1 unambiguous suggestion (e.g. missing/extra letter in a long word)
+            rank = 30;
         }
+
         if (rank > bestRank) {
             bestRank = rank;
             best = cand;
         }
     }
 
-    return best;
+    return bestRank >= 30 ? best : null;
 }
 
 export function correctLastWord(text, cursor) {
