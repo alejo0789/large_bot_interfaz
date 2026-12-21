@@ -1,3 +1,5 @@
+import nspell from 'nspell';
+
 // Local vocabulary: no draft messages are sent to an external service.
 const vocabulary = `hola buenas buenos días tardes noches gracias bienvenida bienvenido
 claro perfecto excelente listo disponible disponibles disponibilidad información
@@ -24,7 +26,11 @@ hermosa hermosa bella belleza beneficio beneficios experiencia equipo oportunida
 conocer visitar visitarnos recibir recibimos recibes verificar revisamos revisar
 explicar explicamos mantener mantenimiento lavar lavado champú acondicionador
 incluido adicional adicionales vigente vigencia válido válida detalles detalle
-total completo completa sesión sesiones próxima próximo nuevamente saludos`.split(/\s+/);
+total completo completa sesión sesiones próxima próximo nuevamente saludos
+entiendes entiendo entiende entendemos avísame disculpa perdón quedo queda quedas
+hacer hace hacemos puedo puede pueden tengo tiene tienen quiero quiere quieren
+estoy estás está están vamos mando envías envía llega llegar salir espero
+espérame momento minutos horas hoy ayer noche seguro segura genial vale`.split(/\s+/);
 
 const normalize = value => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -33,26 +39,179 @@ const normalize = value => value.normalize('NFD').replace(/[\u0300-\u036f]/g, ''
 const corrections = {
     grasias: 'gracias', graciass: 'gracias', grcias: 'gracias',
     holaa: 'hola', porfavor: 'por favor',
+    bienbenida: 'bienvenida', bienbenido: 'bienvenido', vienvenida: 'bienvenida', vienvenido: 'bienvenido',
     nesecito: 'necesito', nesecita: 'necesita', nesecitas: 'necesitas',
-    nesecitamos: 'necesitamos', nesesito: 'necesito',
+    nesecitamos: 'necesitamos', nesesito: 'necesito', nesesitas: 'necesitas',
     infromacion: 'información', informacion: 'información', informasion: 'información',
-    ubicasion: 'ubicación', ubicacion: 'ubicación', direcion: 'dirección', direccion: 'dirección',
+    ubicasion: 'ubicación', ubicacion: 'ubicación', direcion: 'dirección', direccion: 'dirección', dirrecion: 'dirección',
     promocion: 'promoción', promosiones: 'promociones', promosion: 'promoción',
-    confirmacion: 'confirmación', atencion: 'atención', telefono: 'teléfono',
-    sabado: 'sábado', miercoles: 'miércoles', dias: 'días',
+    confirmacion: 'confirmación', reservacion: 'reservación',
+    atencion: 'atención', telefono: 'teléfono',
+    sabado: 'sábado', miercoles: 'miércoles', dias: 'días', manana: 'mañana',
     tambien: 'también', despues: 'después', resivir: 'recibir', resivido: 'recibido',
     enviame: 'envíame', escribeme: 'escríbeme', escribenos: 'escríbenos',
     cabeyo: 'cabello', cavello: 'cabello', disponivilidad: 'disponibilidad',
     disponivle: 'disponible', presio: 'precio', presios: 'precios',
-    agendasion: 'agendación', garntia: 'garantía', garantia: 'garantía'
+    alizado: 'alisado', alizados: 'alisados',
+    hidratacion: 'hidratación', valoracion: 'valoración', aplicacion: 'aplicación',
+    sesion: 'sesión', proxima: 'próxima', proximo: 'próximo',
+    valido: 'válido', valida: 'válida',
+    agendasion: 'agendación', garntia: 'garantía', garantia: 'garantía',
+    escelente: 'excelente', exelente: 'excelente'
 };
+
+const vocabSet = new Set(vocabulary.map(normalize));
+const vocabByNorm = new Map();
+for (const word of vocabulary) {
+    const n = normalize(word);
+    if (!vocabByNorm.has(n)) vocabByNorm.set(n, word);
+}
+
+function editDistance1(a, b) {
+    if (Math.abs(a.length - b.length) > 1) return 2;
+    let i = 0;
+    let j = 0;
+    let edits = 0;
+    while (i < a.length && j < b.length) {
+        if (a[i] === b[j]) {
+            i++;
+            j++;
+        } else {
+            if (++edits > 1) return 2;
+            if (a.length > b.length) i++;
+            else if (b.length > a.length) j++;
+            else {
+                i++;
+                j++;
+            }
+        }
+    }
+    if (i < a.length || j < b.length) edits++;
+    return edits;
+}
+
+function findUniqueVocabTypo(original) {
+    if (original !== original.toLowerCase() || original.length < 6) return null;
+    const norm = normalize(original);
+    if (vocabSet.has(norm)) return null;
+    let sameLenMatch = null;
+    let sameLenAmbiguous = false;
+    let anyMatch = null;
+    let anyAmbiguous = false;
+    for (const [normCand, rawCand] of vocabByNorm.entries()) {
+        if (editDistance1(norm, normCand) === 1) {
+            if (normCand.length === norm.length) {
+                if (sameLenMatch && sameLenMatch !== rawCand) sameLenAmbiguous = true;
+                else sameLenMatch = rawCand;
+            }
+            if (anyMatch && anyMatch !== rawCand) anyAmbiguous = true;
+            else anyMatch = rawCand;
+        }
+    }
+    if (sameLenMatch && !sameLenAmbiguous) return sameLenMatch;
+    return !anyAmbiguous ? anyMatch : null;
+}
+
+const personalBusinessWords = [
+    'keratina', 'lizto', 'whatsapp', 'instagram', 'tiktok', 'facebook',
+    'nanoplastia', 'botox', 'termoprotector', 'ambrosia', 'amatista',
+    'rapunzel', 'macadamia', 'alisadora', 'alisador', 'nequi', 'daviplata',
+    'bancolombia', 'chipichape', 'villavicencio', 'bucaramanga', 'medellin',
+    'bogota', 'cartagena', 'cali'
+];
+
+let spanishSpell = null;
+let spellLoadPromise = null;
+
+function createConfiguredSpell(aff, dic) {
+    const spell = nspell(aff, dic);
+    const personalLines = [
+        ...vocabulary.filter((w) => /^[\p{L}]{3,}$/u.test(w)),
+        ...personalBusinessWords
+    ].join('\n');
+    spell.personal(personalLines);
+    return spell;
+}
+
+export function setSpanishSpellchecker(instance) {
+    spanishSpell = instance;
+}
+
+export function initSpanishSpellchecker() {
+    if (spanishSpell) return Promise.resolve(spanishSpell);
+    if (spellLoadPromise) return spellLoadPromise;
+    if (typeof fetch !== 'function') return Promise.resolve(null);
+
+    spellLoadPromise = Promise.all([
+        fetch('/dictionaries/es.aff').then((r) => (r.ok ? r.text() : null)),
+        fetch('/dictionaries/es.dic').then((r) => (r.ok ? r.text() : null))
+    ])
+        .then(([aff, dic]) => {
+            if (!aff || !dic) return null;
+            spanishSpell = createConfiguredSpell(aff, dic);
+            return spanishSpell;
+        })
+        .catch(() => null);
+
+    return spellLoadPromise;
+}
+
+const QWERTY_NEIGHBORS = {
+    q: 'wa', w: 'qeas', e: 'wsdr', r: 'edft', t: 'rfgy', y: 'tghu', u: 'yhji', i: 'ujko', o: 'iklp', p: 'ol',
+    a: 'qwsz', s: 'wedxza', d: 'erfcxs', f: 'rtgvcd', g: 'tyhbvf', h: 'yujnbg', j: 'uikmnh', k: 'iolmj', l: 'opk',
+    z: 'asx', x: 'zsdc', c: 'xdfv', v: 'cfgb', b: 'vghn', n: 'bhjm', m: 'njk'
+};
+
+function isQwertyNeighbor(a, b) {
+    const la = a.toLowerCase();
+    const lb = b.toLowerCase();
+    return Boolean(QWERTY_NEIGHBORS[la]?.includes(lb));
+}
+
+function findNspellTypo(original) {
+    if (!spanishSpell) return null;
+    if (original !== original.toLowerCase() || original.length < 5) return null;
+    if (spanishSpell.correct(original)) return null;
+
+    const suggestions = spanishSpell.suggest(original);
+    if (!Array.isArray(suggestions) || suggestions.length === 0) return null;
+
+    const normOrig = normalize(original);
+    let best = null;
+    let bestRank = -1;
+
+    for (const cand of suggestions) {
+        if (!cand || /\s/.test(cand)) continue;
+        const normCand = normalize(cand);
+        if (editDistance1(normOrig, normCand) !== 1) continue;
+
+        let rank = 1;
+        if (cand.length === original.length) {
+            rank += 2;
+            for (let i = 0; i < original.length; i++) {
+                if (original[i] !== cand[i] && isQwertyNeighbor(original[i], cand[i])) {
+                    rank += 2;
+                    break;
+                }
+            }
+        }
+        if (rank > bestRank) {
+            bestRank = rank;
+            best = cand;
+        }
+    }
+
+    return best;
+}
 
 export function correctLastWord(text, cursor) {
     if (!Number.isInteger(cursor) || cursor <= 0 || cursor > text.length) return { text, cursor };
     const match = text.slice(0, cursor).match(/(?:^|[\s¿¡(])([\p{L}]+)([\s.,!?;:])$/u);
     if (!match) return { text, cursor };
     const original = match[1];
-    let replacement = corrections[original.toLowerCase()];
+    let replacement = corrections[original.toLowerCase()]
+        || findUniqueVocabTypo(original)
+        || findNspellTypo(original);
     if (!replacement) return { text, cursor };
     if (original === original.toUpperCase()) replacement = replacement.toUpperCase();
     else if (original[0] === original[0].toUpperCase()) replacement = replacement[0].toUpperCase() + replacement.slice(1);

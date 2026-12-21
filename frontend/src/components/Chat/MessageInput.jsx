@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { getWordSuggestions, completeWord, correctLastWord } from '../../utils/wordSuggestions';
+import { getWordSuggestions, completeWord, correctLastWord, initSpanishSpellchecker } from '../../utils/wordSuggestions';
 import { Send, Paperclip, X, Image, FileText, Film, Mic, Square, Trash2, Smile, Zap, Plus, Edit2, LayoutTemplate, MapPin } from 'lucide-react';
 import { useQuickReplies } from '../../hooks/useQuickReplies';
 import { useTenant } from '../../hooks/useTenant';
@@ -19,6 +19,10 @@ const MessageInput = ({ onSend, onSendFile, disabled, isMobile, replyToMessage, 
     const [filePreviews, setFilePreviews] = useState([]);
     const [isUploading, setIsUploading] = useState(false);
     const fileInputRef = useRef(null);
+
+    useEffect(() => {
+        initSpanishSpellchecker();
+    }, []);
     const emojiPickerRef = useRef(null);
     const emojiButtonRef = useRef(null);
     const textareaRef = useRef(null);

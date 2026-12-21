@@ -21,10 +21,12 @@
   },
   "dependencies": {
     "@use-gesture/react": "^10.3.1",
+    "dictionary-es": "^4.0.0",
     "emoji-picker-react": "^4.5.15",
     "framer-motion": "^12.34.2",
     "lucide-react": "^0.263.1",
     "multer": "^2.0.2",
+    "nspell": "^2.1.5",
     "railway": "^2.0.17",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
