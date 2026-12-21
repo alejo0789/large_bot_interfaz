@@ -180,7 +180,127 @@ function phoneMatches(storedPhone, incomingPhone) {
     return a.slice(-10) === b.slice(-10) && Math.min(a.length, b.length) >= 10;
 }
 
+async function ensureWhatsappPendingTable() {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS inventory_whatsapp_pending (
+            phone VARCHAR(30) PRIMARY KEY,
+            user_id VARCHAR(120) NOT NULL,
+            user_name VARCHAR(255) NOT NULL,
+            items JSONB NOT NULL,
+            expires_at TIMESTAMPTZ NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    `);
+}
+
+const CONFIRM_WORDS = new Set(['confirmar', 'confirmo', 'si', 'ok', 'dale', 'listo', 'aceptar']);
+const CANCEL_WORDS = new Set(['cancelar', 'cancelo', 'no', 'anular']);
+
+async function executeMovementItems(items, actor, dbPhone) {
+    const moved = [];
+    const errors = [];
+
+    for (const item of items) {
+        const pid = Number(item.product_id);
+        const qty = Math.round(Number(item.quantity) * 100) / 100;
+
+        await pool.query('BEGIN');
+        try {
+            const { rows: curRows } = await pool.query(
+                `SELECT bodega_qty, product_name, sku FROM inventory_bodega WHERE product_id = $1 FOR UPDATE`,
+                [pid]
+            );
+            const prodName = curRows[0]?.product_name || item.product_name;
+            const sku = curRows[0]?.sku || item.sku || '';
+            const bodegaBefore = Math.round(Number(curRows[0]?.bodega_qty ?? 0) * 100) / 100;
+            if (qty > bodegaBefore) {
+                await pool.query('ROLLBACK');
+                errors.push(`• *${prodName}*: stock insuficiente en bodega (hay ${bodegaBefore}, pediste ${qty})`);
+                continue;
+            }
+            const bodegaAfter = Math.round((bodegaBefore - qty) * 100) / 100;
+
+            await pool.query(
+                `UPDATE inventory_bodega
+                 SET bodega_qty = $1, updated_by_id = $2, updated_by_name = $3, updated_at = NOW()
+                 WHERE product_id = $4`,
+                [bodegaAfter, actor.user_id, actor.user_name, pid]
+            );
+
+            await pool.query(
+                `INSERT INTO inventory_movements
+                 (product_id, product_name, sku, movement_type, quantity, bodega_before, bodega_after, note, user_id, user_name)
+                 VALUES ($1, $2, $3, 'traspaso_vitrina', $4, $5, $6, $7, $8, $9)`,
+                [
+                    pid,
+                    prodName,
+                    sku,
+                    qty,
+                    bodegaBefore,
+                    bodegaAfter,
+                    `Movimiento por WhatsApp (${dbPhone})`,
+                    actor.user_id,
+                    actor.user_name
+                ]
+            );
+
+            await pool.query('COMMIT');
+            moved.push(`• *${prodName}*: -${qty} (Bodega: ${bodegaBefore} → ${bodegaAfter})`);
+        } catch (txErr) {
+            await pool.query('ROLLBACK');
+            errors.push(`• *${item.product_name}*: error interno (${txErr.message})`);
+        }
+    }
+
+    return { moved, errors };
+}
+
 async function tryHandleMovementCommand({ dbPhone, messageText }) {
+    const normReply = normalizeText(messageText);
+    const isConfirm = CONFIRM_WORDS.has(normReply);
+    const isCancel = CANCEL_WORDS.has(normReply);
+
+    if (isConfirm || isCancel) {
+        try {
+            await ensureWhatsappPendingTable();
+            await pool.query(`DELETE FROM inventory_whatsapp_pending WHERE expires_at <= NOW()`).catch(() => {});
+            const { rows: pendingRows } = await pool.query(
+                `SELECT * FROM inventory_whatsapp_pending WHERE expires_at > NOW()`
+            );
+            const pending = pendingRows.find((r) => phoneMatches(r.phone, dbPhone));
+            if (!pending) return { handled: false };
+
+            await pool.query(`DELETE FROM inventory_whatsapp_pending WHERE phone = $1`, [pending.phone]);
+
+            if (isCancel) {
+                console.log(`❌ [InventoryWA] Movimiento cancelado por ${pending.user_name} (${dbPhone})`);
+                await whatsappFactory.sendText(
+                    dbPhone,
+                    '❌ *Movimiento cancelado.* No se realizaron cambios en bodega.'
+                );
+                return { handled: true, cancelled: true };
+            }
+
+            const items = Array.isArray(pending.items) ? pending.items : [];
+            console.log(`✅ [InventoryWA] Confirmando movimiento de ${pending.user_name} (${dbPhone}): ${items.length} ítems`);
+            const { moved, errors } = await executeMovementItems(items, pending, dbPhone);
+
+            const lines = [];
+            if (moved.length > 0) {
+                lines.push(`✅ *Movimiento Bodega → Vitrina confirmado* (${pending.user_name}):\n${moved.join('\n')}`);
+            }
+            if (errors.length > 0) {
+                lines.push(`⚠️ *No se pudieron procesar:*\n${errors.join('\n')}`);
+            }
+
+            await whatsappFactory.sendText(dbPhone, lines.join('\n\n'));
+            return { handled: true, confirmed: true, movedCount: moved.length, errorCount: errors.length };
+        } catch (err) {
+            console.error('❌ [InventoryWA] Error confirming movement:', err.message);
+            return { handled: false };
+        }
+    }
+
     const entries = parseMovementCommand(messageText);
     if (entries === null) return { handled: false };
 
@@ -194,7 +314,7 @@ async function tryHandleMovementCommand({ dbPhone, messageText }) {
             console.log(`ℹ️ [InventoryWA] Comando ignorado: teléfono ${dbPhone} no autorizado`);
             return { handled: false }; // Ignore for non-authorized phones (normal customers)
         }
-        console.log(`📦 [InventoryWA] Procesando movimiento de ${authorized.user_name} (${dbPhone}): ${entries.length} ítems`);
+        console.log(`📦 [InventoryWA] Preparando resumen de movimiento de ${authorized.user_name} (${dbPhone}): ${entries.length} ítems`);
 
         if (entries.length === 0) {
             await whatsappFactory.sendText(
@@ -208,7 +328,8 @@ async function tryHandleMovementCommand({ dbPhone, messageText }) {
             `SELECT product_id, product_name, sku, bodega_qty FROM inventory_bodega`
         );
 
-        const moved = [];
+        const validItems = [];
+        const previewLines = [];
         const errors = [];
 
         for (const entry of entries) {
@@ -234,63 +355,49 @@ async function tryHandleMovementCommand({ dbPhone, messageText }) {
 
             const pid = Number(bestProd.product_id);
             const qty = Math.round(entry.quantity * 100) / 100;
+            const bodegaBefore = Math.round(Number(bestProd.bodega_qty ?? 0) * 100) / 100;
 
-            await pool.query('BEGIN');
-            try {
-                const { rows: curRows } = await pool.query(
-                    `SELECT bodega_qty, product_name, sku FROM inventory_bodega WHERE product_id = $1 FOR UPDATE`,
-                    [pid]
-                );
-                const bodegaBefore = Math.round(Number(curRows[0]?.bodega_qty ?? 0) * 100) / 100;
-                if (qty > bodegaBefore) {
-                    await pool.query('ROLLBACK');
-                    errors.push(`• *${bestProd.product_name}*: stock insuficiente en bodega (hay ${bodegaBefore}, pediste ${qty})`);
-                    continue;
-                }
-                const bodegaAfter = Math.round((bodegaBefore - qty) * 100) / 100;
-
-                await pool.query(
-                    `UPDATE inventory_bodega
-                     SET bodega_qty = $1, updated_by_id = $2, updated_by_name = $3, updated_at = NOW()
-                     WHERE product_id = $4`,
-                    [bodegaAfter, authorized.user_id, authorized.user_name, pid]
-                );
-
-                await pool.query(
-                    `INSERT INTO inventory_movements
-                     (product_id, product_name, sku, movement_type, quantity, bodega_before, bodega_after, note, user_id, user_name)
-                     VALUES ($1, $2, $3, 'traspaso_vitrina', $4, $5, $6, $7, $8, $9)`,
-                    [
-                        pid,
-                        bestProd.product_name,
-                        bestProd.sku || '',
-                        qty,
-                        bodegaBefore,
-                        bodegaAfter,
-                        `Movimiento por WhatsApp (${dbPhone})`,
-                        authorized.user_id,
-                        authorized.user_name
-                    ]
-                );
-
-                await pool.query('COMMIT');
-                moved.push(`• *${bestProd.product_name}*: -${qty} (Bodega: ${bodegaBefore} → ${bodegaAfter})`);
-            } catch (txErr) {
-                await pool.query('ROLLBACK');
-                errors.push(`• *${bestProd.product_name}*: error interno (${txErr.message})`);
+            if (qty > bodegaBefore) {
+                errors.push(`• *${bestProd.product_name}*: stock insuficiente en bodega (hay ${bodegaBefore}, pediste ${qty})`);
+                continue;
             }
+
+            const bodegaAfter = Math.round((bodegaBefore - qty) * 100) / 100;
+            validItems.push({
+                product_id: pid,
+                product_name: bestProd.product_name,
+                sku: bestProd.sku || '',
+                quantity: qty,
+                bodega_before: bodegaBefore
+            });
+            previewLines.push(`• *${bestProd.product_name}*: -${qty} (Bodega: ${bodegaBefore} → ${bodegaAfter})`);
         }
 
         const lines = [];
-        if (moved.length > 0) {
-            lines.push(`✅ *Movimiento Bodega → Vitrina* (${authorized.user_name}):\n${moved.join('\n')}`);
+        if (validItems.length > 0) {
+            await ensureWhatsappPendingTable();
+            await pool.query(
+                `INSERT INTO inventory_whatsapp_pending (phone, user_id, user_name, items, expires_at)
+                 VALUES ($1, $2, $3, $4::jsonb, NOW() + INTERVAL '10 minutes')
+                 ON CONFLICT (phone) DO UPDATE SET
+                    user_id = EXCLUDED.user_id,
+                    user_name = EXCLUDED.user_name,
+                    items = EXCLUDED.items,
+                    expires_at = EXCLUDED.expires_at,
+                    created_at = NOW()`,
+                [dbPhone, authorized.user_id, authorized.user_name, JSON.stringify(validItems)]
+            );
+            lines.push(`📋 *Resumen de movimiento Bodega → Vitrina* (${authorized.user_name}):\n${previewLines.join('\n')}`);
         }
         if (errors.length > 0) {
             lines.push(`⚠️ *No se pudieron procesar:*\n${errors.join('\n')}`);
         }
+        if (validItems.length > 0) {
+            lines.push('Responde *CONFIRMAR* (o *SI*) para aplicar el movimiento, o *CANCELAR* para descartarlo.');
+        }
 
         await whatsappFactory.sendText(dbPhone, lines.join('\n\n'));
-        return { handled: true, movedCount: moved.length, errorCount: errors.length };
+        return { handled: true, pending: validItems.length > 0, pendingCount: validItems.length, errorCount: errors.length };
     } catch (err) {
         console.error('❌ [InventoryWA] Error handling movement command:', err.message);
         return { handled: false };
