@@ -357,6 +357,9 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
     const [paymentMethods, setPaymentMethods] = useState([]);
     const [voucherCategories, setVoucherCategories] = useState([]);
     const [registerState, setRegisterState] = useState(null);
+    const [datasheetTemplates, setDatasheetTemplates] = useState([]);
+    const [selectedDatasheetId, setSelectedDatasheetId] = useState('');
+    const [customerDatasheets, setCustomerDatasheets] = useState([]);
 
     // Customer lookup
     const [customerSearching, setCustomerSearching] = useState(false);
@@ -417,26 +420,40 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         }
     }, []);
 
-    const loadLocationData = useCallback(async (locId) => {
+    const loadLocationData = useCallback(async (locId, allowSessionReset = true) => {
         if (!locId) return;
         setLoadingMeta(true);
         try {
-            const fetchServicesOnce = async () => {
-                const res = await apiFetch(`/api/lizto/services?location_id=${encodeURIComponent(locId)}`);
+            const fetchServicesOnce = async (forceRefresh = false) => {
+                const q = forceRefresh ? '&refresh=true' : '';
+                const res = await apiFetch(`/api/lizto/services?location_id=${encodeURIComponent(locId)}${q}`);
                 if (!res.ok) return null;
                 const json = await res.json();
                 return Array.isArray(json.items) ? json.items : [];
             };
 
             const [firstItems, billRes] = await Promise.all([
-                fetchServicesOnce().catch(() => null),
+                fetchServicesOnce(false).catch(() => null),
                 apiFetch(`/api/lizto/billing/meta?location_id=${encodeURIComponent(locId)}`)
             ]);
 
             let items = firstItems;
-            if (!items || items.length === 0) {
-                await new Promise((r) => setTimeout(r, 600));
-                items = await fetchServicesOnce().catch(() => null);
+            let billJson = billRes.ok ? await billRes.json() : null;
+            const pmsFirst = billJson?.payment_methods || [];
+
+            if (allowSessionReset && ((!items || items.length === 0) || pmsFirst.length === 0)) {
+                const refreshRes = await apiFetch('/api/lizto/refresh-session', {
+                    method: 'POST',
+                    body: JSON.stringify({ location_id: Number(locId) })
+                }).catch(() => null);
+                if (refreshRes?.ok) {
+                    const [retriedItems, retriedBillRes] = await Promise.all([
+                        fetchServicesOnce(true).catch(() => null),
+                        apiFetch(`/api/lizto/billing/meta?location_id=${encodeURIComponent(locId)}`)
+                    ]);
+                    if (retriedItems && retriedItems.length > 0) items = retriedItems;
+                    if (retriedBillRes?.ok) billJson = await retriedBillRes.json();
+                }
             }
 
             if (items && items.length > 0) {
@@ -448,8 +465,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                     setFormData((prev) => (prev.service_id ? prev : { ...prev, service_id: String(picked.id) }));
                 }
             }
-            if (billRes.ok) {
-                const billJson = await billRes.json();
+            if (billJson) {
                 const pms = billJson.payment_methods || [];
                 const vcs = billJson.voucher_categories || [];
                 setPaymentMethods(pms);
@@ -560,6 +576,8 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         setMatchedCustomer(null);
         setCustomerCandidates([]);
         setCustomerLookupDone(false);
+        setSelectedDatasheetId('');
+        setCustomerDatasheets([]);
         lastSearchedCedulaRef.current = String(cedula || '').trim();
 
         (async () => {
@@ -572,6 +590,14 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                     return;
                 }
                 setLiztoReady(true);
+                apiFetch('/api/lizto/datasheet-templates')
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((dsJson) => {
+                        if (dsJson && Array.isArray(dsJson.items)) {
+                            setDatasheetTemplates(dsJson.items);
+                        }
+                    })
+                    .catch(() => {});
                 const locs = json.locations || [];
                 setLocations(locs);
                 const defLoc = String(initialData.presetLocationId || json.default_location_id || locs[0]?.id || '');
@@ -604,6 +630,23 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
             }
         })();
     }, [isOpen, initialData, loadLocationData, searchCustomerInLizto]);
+
+    useEffect(() => {
+        if (!matchedCustomer?.id) {
+            setCustomerDatasheets([]);
+            return;
+        }
+        let cancelled = false;
+        apiFetch(`/api/lizto/customers/${encodeURIComponent(matchedCustomer.id)}/datasheets`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((json) => {
+                if (!cancelled && json && Array.isArray(json.items)) {
+                    setCustomerDatasheets(json.items);
+                }
+            })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [matchedCustomer?.id]);
 
     useEffect(() => {
         if (!isOpen || !liztoReady || !locationId) return;
@@ -804,7 +847,39 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
             const hStr = `${hInt.toString().padStart(2, '0')}:${mm} ${ampm}`;
 
             const locName = locations.find((l) => String(l.id) === String(locationId))?.name || 'Sede Principal';
-            const scheduleDetails = `Hola ${formData.nombre}, te escribimos de CLUB DE ALISADOS LARGE SAS. Tu reserva ha sido agendada para el día: 📅 ${diaStr} ${dateParts[2]} de ${mesStr} - ${dateParts[0]} ⏰ Hora: ${hStr} 📍 Sede ${locName}.`;
+            const selectedDatasheet = datasheetTemplates.find(
+                (d) => String(d.id) === String(selectedDatasheetId)
+            );
+            let finalFichaUrl = '';
+            if (selectedDatasheet) {
+                try {
+                    const dsRes = await apiFetch('/api/lizto/datasheet-templates/send', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            template_id: Number(selectedDatasheet.id),
+                            customer_id: Number(customerId),
+                            location_id: Number(locationId),
+                            destination: formData.telefono || matchedCustomer?.cellphone || ''
+                        })
+                    });
+                    const dsJson = await dsRes.json().catch(() => ({}));
+                    if (dsRes.ok && dsJson.short_url) {
+                        finalFichaUrl = dsJson.short_url;
+                        progress.ficha = `Enlace personalizado generado (${selectedDatasheet.title})`;
+                    } else {
+                        finalFichaUrl = selectedDatasheet.short_url || '';
+                        progress.fichaError = dsJson.error || 'No se pudo generar enlace personalizado; se usó el enlace general.';
+                    }
+                } catch (dsErr) {
+                    finalFichaUrl = selectedDatasheet.short_url || '';
+                    progress.fichaError = dsErr.message;
+                }
+                setStepResults({ ...progress });
+            }
+            const fichaSuffix = finalFichaUrl
+                ? `\n\n📋 Por favor diligencia tu ficha técnica: ${finalFichaUrl}`
+                : '';
+            const scheduleDetails = `Hola ${formData.nombre}, te escribimos de CLUB DE ALISADOS LARGE SAS. Tu reserva ha sido agendada para el día: 📅 ${diaStr} ${dateParts[2]} de ${mesStr} - ${dateParts[0]} ⏰ Hora: ${hStr} 📍 Sede ${locName}.${fichaSuffix}`;
 
             if (onSubmit) {
                 onSubmit(scheduleDetails, formData);
@@ -1227,6 +1302,42 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                             </button>
                         </div>
                     </div>
+
+                    {datasheetTemplates.length > 0 && (
+                        <div>
+                            <label style={labelStyle}>Ficha Técnica a enviar en el mensaje (opcional)</label>
+                            <select
+                                value={selectedDatasheetId}
+                                onChange={(e) => setSelectedDatasheetId(e.target.value)}
+                                style={inputStyle}
+                            >
+                                <option value="">No enviar ficha técnica</option>
+                                {datasheetTemplates.map((tpl) => {
+                                    const hist = customerDatasheets.find(
+                                        (h) => Number(h.template_id) === Number(tpl.id)
+                                    );
+                                    const statusTag = hist
+                                        ? (hist.state === 'COMPLETE' ? ' — ✓ Ya diligenciada' : ' — En progreso')
+                                        : '';
+                                    return (
+                                        <option key={tpl.id} value={String(tpl.id)}>
+                                            {tpl.title}{statusTag}
+                                        </option>
+                                    );
+                                })}
+                            </select>
+                            {selectedDatasheetId && (() => {
+                                const picked = datasheetTemplates.find(
+                                    (d) => String(d.id) === String(selectedDatasheetId)
+                                );
+                                return picked?.short_url ? (
+                                    <div style={{ fontSize: '11.5px', color: '#0f766e', marginTop: '4px' }}>
+                                        Se precargará en el mensaje: <strong>{picked.short_url}</strong>
+                                    </div>
+                                ) : null;
+                            })()}
+                        </div>
+                    )}
 
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
                         <button
