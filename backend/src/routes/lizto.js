@@ -1,7 +1,8 @@
 const express = require('express');
 const crypto = require('crypto');
 const axios = require('axios');
-const { dbManager } = require('../config/database');
+const { pool, dbManager } = require('../config/database');
+const { tenantContext } = require('../utils/tenantContext');
 
 const router = express.Router();
 
@@ -676,21 +677,145 @@ router.get('/billing/meta', async (req, res) => {
     }
 });
 
+const closedDepositsTablesReady = new Set();
+async function ensureClosedDepositsTable() {
+    const ctx = tenantContext.getStore();
+    const slug = ctx?.tenant?.slug || 'default';
+    if (closedDepositsTablesReady.has(slug)) return;
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS lizto_closed_register_deposits (
+            id SERIAL PRIMARY KEY,
+            lizto_location_id INTEGER NOT NULL,
+            customer_id INTEGER,
+            customer_name VARCHAR(255),
+            amount NUMERIC(12,2) NOT NULL,
+            pay_method_id INTEGER,
+            pay_method_name VARCHAR(120),
+            payment_verification_code VARCHAR(120),
+            transaction_id VARCHAR(120),
+            bank_date DATE NOT NULL,
+            lizto_cash_date DATE NOT NULL,
+            created_by VARCHAR(120),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    `);
+    closedDepositsTablesReady.add(slug);
+}
+
+function getColombiaIsoDate(offsetDays = 0) {
+    const now = new Date();
+    const coStr = now.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+    if (!offsetDays) return coStr;
+    const [y, m, d] = coStr.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + offsetDays));
+    return dt.toISOString().slice(0, 10);
+}
+
 // POST /api/lizto/vouchers/deposit
 router.post('/vouchers/deposit', async (req, res) => {
     const scope = getScopeKey(req);
     try {
+        const {
+            register_closed,
+            register_date,
+            pay_method_name,
+            customer_name,
+            ...forwardBody
+        } = req.body || {};
+
         const result = await callMicroWithAutoRelogin(scope, {
             method: 'post',
             url: `${LIZTO_SERVICE_URL}/api/vouchers/deposit`,
-            data: req.body
+            data: forwardBody
         });
         if (result.missingCredentials) {
             return res.status(422).json({ error: 'Primero conecta tu cuenta de Lizto en el módulo Reportes Lizto.', needs_credentials: true });
         }
+
+        if (register_closed) {
+            try {
+                await ensureClosedDepositsTable();
+                const bankDate = getColombiaIsoDate(0);
+                const regDate = register_date ? String(register_date).slice(0, 10) : '';
+                const liztoCashDate = (regDate && regDate > bankDate) ? regDate : getColombiaIsoDate(1);
+                const txId = result.resp?.data?.transaction?.id || result.resp?.data?.transaction?.full_consecutive || null;
+                await pool.query(
+                    `INSERT INTO lizto_closed_register_deposits (
+                        lizto_location_id, customer_id, customer_name, amount,
+                        pay_method_id, pay_method_name, payment_verification_code,
+                        transaction_id, bank_date, lizto_cash_date, created_by
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+                    [
+                        Number(forwardBody.location_id || 0),
+                        forwardBody.customer_id ? Number(forwardBody.customer_id) : null,
+                        customer_name ? String(customer_name).slice(0, 255) : null,
+                        Number(forwardBody.amount || 0),
+                        forwardBody.pay_method_id ? Number(forwardBody.pay_method_id) : null,
+                        pay_method_name ? String(pay_method_name).slice(0, 120) : null,
+                        forwardBody.payment_verification_code ? String(forwardBody.payment_verification_code).slice(0, 120) : null,
+                        txId ? String(txId).slice(0, 120) : null,
+                        bankDate,
+                        liztoCashDate,
+                        req.user?.username || 'crm'
+                    ]
+                );
+            } catch (trackErr) {
+                console.warn('⚠️ No se pudo registrar abono con caja cerrada:', trackErr.message);
+            }
+        }
+
         return res.json(result.resp.data);
     } catch (err) {
         return handleAxiosError(res, err);
+    }
+});
+
+// GET /api/lizto/closed-register-deposits
+router.get('/closed-register-deposits', async (req, res) => {
+    try {
+        await ensureClosedDepositsTable();
+        const from = String(req.query.from || getColombiaIsoDate(0)).slice(0, 10);
+        const to = String(req.query.to || from).slice(0, 10);
+        const locId = req.query.location_id ? Number(req.query.location_id) : null;
+
+        const locClause = locId ? 'AND lizto_location_id = $3' : '';
+        const params = locId ? [from, to, locId] : [from, to];
+
+        const [inRes, outRes] = await Promise.all([
+            pool.query(
+                `SELECT id, customer_name, amount, pay_method_name, bank_date::text, lizto_cash_date::text, created_at
+                 FROM lizto_closed_register_deposits
+                 WHERE lizto_cash_date BETWEEN $1 AND $2 AND bank_date < $1 ${locClause}
+                 ORDER BY created_at DESC`,
+                params
+            ),
+            pool.query(
+                `SELECT id, customer_name, amount, pay_method_name, bank_date::text, lizto_cash_date::text, created_at
+                 FROM lizto_closed_register_deposits
+                 WHERE bank_date BETWEEN $1 AND $2 AND lizto_cash_date > $2 ${locClause}
+                 ORDER BY created_at DESC`,
+                params
+            )
+        ]);
+
+        const sumAll = (rows) => rows.reduce((s, r) => s + Number(r.amount || 0), 0);
+        const sumBancolombia = (rows) => rows
+            .filter((r) => /bancolombia/i.test(r.pay_method_name || ''))
+            .reduce((s, r) => s + Number(r.amount || 0), 0);
+
+        res.json({
+            from,
+            to,
+            carried_in: inRes.rows,
+            carried_out: outRes.rows,
+            total_carried_in: sumAll(inRes.rows),
+            total_carried_out: sumAll(outRes.rows),
+            bancolombia_carried_in: sumBancolombia(inRes.rows),
+            bancolombia_carried_out: sumBancolombia(outRes.rows)
+        });
+    } catch (err) {
+        console.error('Error fetching closed-register deposits:', err);
+        res.status(500).json({ error: 'Error consultando abonos con caja cerrada' });
     }
 });
 

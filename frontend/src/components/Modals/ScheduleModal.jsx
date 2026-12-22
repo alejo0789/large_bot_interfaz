@@ -814,7 +814,11 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                             voucher_category_id: formData.voucher_category_id ? Number(formData.voucher_category_id) : null,
                             note: formData.referencia || `Abono cita ${formData.fecha} ${formData.hora}`,
                             payment_verification_code: requiresPaymentCode ? formData.referencia.trim() : '',
-                            location_id: Number(locationId)
+                            location_id: Number(locationId),
+                            register_closed: Boolean(registerState && registerState.is_open === false),
+                            register_date: registerState?.date || null,
+                            pay_method_name: selectedPayMethod?.name || '',
+                            customer_name: formData.nombre || ''
                         })
                     });
                     const dJson = await dRes.json();

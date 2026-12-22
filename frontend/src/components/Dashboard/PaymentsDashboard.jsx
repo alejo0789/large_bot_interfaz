@@ -45,6 +45,7 @@ const PaymentsDashboard = ({ isMobile }) => {
     const [liztoError, setLiztoError] = useState('');
     const [liztoLocations, setLiztoLocations] = useState([]);
     const [liztoLocationId, setLiztoLocationId] = useState('');
+    const [closedDeposits, setClosedDeposits] = useState(null);
     const [emailStatus, setEmailStatus] = useState(null);
     const [emailSyncing, setEmailSyncing] = useState(false);
     const [emailNotice, setEmailNotice] = useState('');
@@ -331,8 +332,17 @@ const PaymentsDashboard = ({ isMobile }) => {
             if (forceRefresh) {
                 q.set('refresh', 'true');
             }
-            const res = await apiFetch(`/api/lizto/reports/cash-register-income?${q.toString()}`);
+            const [res, closedRes] = await Promise.all([
+                apiFetch(`/api/lizto/reports/cash-register-income?${q.toString()}`),
+                apiFetch(`/api/lizto/closed-register-deposits?${q.toString()}`).catch(() => null)
+            ]);
             const json = await res.json().catch(() => ({}));
+            if (closedRes && closedRes.ok) {
+                const closedJson = await closedRes.json().catch(() => null);
+                setClosedDeposits(closedJson);
+            } else {
+                setClosedDeposits(null);
+            }
             if (!res.ok) {
                 setLiztoIncome(null);
                 setLiztoError(json?.needs_credentials ? 'Conecta tu cuenta en Reportes Lizto para ver aquí los ingresos por cuenta.' : (json?.error || 'No se pudo consultar Lizto.'));
@@ -401,7 +411,11 @@ const PaymentsDashboard = ({ isMobile }) => {
     const liztoBancolombiaAmount = (liztoIncome?.accounts || [])
         .filter((acc) => /bancolombia/i.test(acc.name || ''))
         .reduce((sum, acc) => sum + Number(acc.total || 0), 0);
-    const bancolombiaDiff = incomingAmount - liztoBancolombiaAmount;
+    const bancolombiaCarriedIn = Number(closedDeposits?.bancolombia_carried_in || 0);
+    const bancolombiaCarriedOut = Number(closedDeposits?.bancolombia_carried_out || 0);
+    const hasClosedShiftOffset = bancolombiaCarriedIn > 0 || bancolombiaCarriedOut > 0;
+    const adjustedLiztoBancolombia = liztoBancolombiaAmount - bancolombiaCarriedIn + bancolombiaCarriedOut;
+    const bancolombiaDiff = incomingAmount - (hasClosedShiftOffset ? adjustedLiztoBancolombia : liztoBancolombiaAmount);
 
     return (
         <div className="payments-dashboard" style={{
@@ -952,6 +966,22 @@ const PaymentsDashboard = ({ isMobile }) => {
                             <span style={{ color: '#475569' }}>
                                 Real (correo): <strong style={{ color: '#059669' }}>${incomingAmount.toLocaleString('es-CO')}</strong>
                             </span>
+                            {hasClosedShiftOffset && (
+                                <span style={{
+                                    color: '#92400e',
+                                    backgroundColor: '#fef3c7',
+                                    padding: '2px 8px',
+                                    borderRadius: '6px',
+                                    fontSize: '0.78rem',
+                                    fontWeight: 600
+                                }}>
+                                    Ajuste caja cerrada:{' '}
+                                    {bancolombiaCarriedIn > 0 ? `-$${bancolombiaCarriedIn.toLocaleString('es-CO')} (de ayer)` : ''}
+                                    {bancolombiaCarriedIn > 0 && bancolombiaCarriedOut > 0 ? ' / ' : ''}
+                                    {bancolombiaCarriedOut > 0 ? `+$${bancolombiaCarriedOut.toLocaleString('es-CO')} (hoy noche)` : ''}
+                                    {' '}→ Lizto ajustado: ${adjustedLiztoBancolombia.toLocaleString('es-CO')}
+                                </span>
+                            )}
                         </div>
                         <span style={{
                             display: 'inline-flex',
