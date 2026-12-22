@@ -11,7 +11,8 @@ const PERMISSION_KEYS = [
     'bulk',
     'wa_templates',
     'payments_dashboard',
-    'reminders'
+    'reminders',
+    'specialists'
 ];
 
 const DEFAULT_OPERATOR_PERMISSIONS = {
@@ -23,7 +24,8 @@ const DEFAULT_OPERATOR_PERMISSIONS = {
     bulk: true,
     wa_templates: true,
     payments_dashboard: false,
-    reminders: false
+    reminders: false,
+    specialists: true
 };
 
 function getEffectivePermissions(user) {

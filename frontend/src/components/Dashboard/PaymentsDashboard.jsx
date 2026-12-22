@@ -317,7 +317,7 @@ const PaymentsDashboard = ({ isMobile }) => {
         fetchLiztoIncome(liztoLocationId);
     }, [dates, liztoLocationId]);
 
-    const fetchLiztoIncome = async (overrideLocId = liztoLocationId) => {
+    const fetchLiztoIncome = async (overrideLocId = liztoLocationId, forceRefresh = false) => {
         if (!dates.start || !dates.end || !overrideLocId) return;
         setLiztoLoading(true);
         setLiztoError('');
@@ -328,6 +328,9 @@ const PaymentsDashboard = ({ isMobile }) => {
                 location_id: String(overrideLocId),
                 only_positive: 'true'
             });
+            if (forceRefresh) {
+                q.set('refresh', 'true');
+            }
             const res = await apiFetch(`/api/lizto/reports/cash-register-income?${q.toString()}`);
             const json = await res.json().catch(() => ({}));
             if (!res.ok) {
@@ -493,7 +496,7 @@ const PaymentsDashboard = ({ isMobile }) => {
                             } else {
                                 fetchData();
                             }
-                            fetchLiztoIncome();
+                            fetchLiztoIncome(liztoLocationId, true);
                         }} 
                         disabled={isLoading || liztoLoading || emailSyncing}
                         style={{ padding: '6px', borderRadius: '6px', border: 'none', backgroundColor: '#f1f5f9', color: '#64748b', cursor: 'pointer' }}
@@ -853,8 +856,37 @@ const PaymentsDashboard = ({ isMobile }) => {
                         Consultando cuentas en Lizto...
                     </div>
                 ) : liztoError ? (
-                    <div style={{ fontSize: '0.825rem', color: '#64748b' }}>
-                        {liztoError}
+                    <div style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '12px',
+                        flexWrap: 'wrap',
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: /generando|Reportes Generados|tardó|File not found|S3/i.test(liztoError) ? '#fffbeb' : '#f8fafc',
+                        border: `1px solid ${/generando|Reportes Generados|tardó|File not found|S3/i.test(liztoError) ? '#fde68a' : '#e2e8f0'}`,
+                        fontSize: '0.825rem',
+                        color: /generando|Reportes Generados|tardó|File not found|S3/i.test(liztoError) ? '#92400e' : '#64748b'
+                    }}>
+                        <span>{liztoError}</span>
+                        <button
+                            type="button"
+                            onClick={() => fetchLiztoIncome(liztoLocationId, false)}
+                            style={{
+                                padding: '5px 10px',
+                                borderRadius: '6px',
+                                border: '1px solid #cbd5e1',
+                                backgroundColor: '#ffffff',
+                                color: '#0f172a',
+                                fontSize: '0.78rem',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                flexShrink: 0
+                            }}
+                        >
+                            Reintentar
+                        </button>
                     </div>
                 ) : liztoIncome?.accounts?.length > 0 ? (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>

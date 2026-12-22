@@ -7,7 +7,8 @@ export const PERMISSION_MODULES = [
     { key: 'bulk', label: 'Envío Masivo / Plantillas', description: 'Envíos masivos y plantillas de WhatsApp' },
     { key: 'wa_templates', label: 'Plantillas Oficiales WhatsApp', description: 'Gestión de plantillas en API Oficial' },
     { key: 'payments_dashboard', label: 'Dashboard Pagos', description: 'Control de pagos y conciliación' },
-    { key: 'reminders', label: 'Recordatorios', description: 'Gestión de recordatorios de citas' }
+    { key: 'reminders', label: 'Recordatorios', description: 'Gestión de recordatorios de citas' },
+    { key: 'specialists', label: 'Especialistas', description: 'Directorio, documentos y enlace de registro de especialistas' }
 ];
 
 export const DEFAULT_OPERATOR_PERMISSIONS = {
@@ -19,7 +20,8 @@ export const DEFAULT_OPERATOR_PERMISSIONS = {
     bulk: true,
     wa_templates: true,
     payments_dashboard: false,
-    reminders: false
+    reminders: false,
+    specialists: true
 };
 
 export function getEffectivePermissions(user) {

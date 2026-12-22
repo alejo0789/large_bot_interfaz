@@ -714,9 +714,10 @@ router.get('/reports/cash-register-income', async (req, res) => {
                 from: req.query.from,
                 to: req.query.to,
                 location_id: req.query.location_id,
-                only_positive: req.query.only_positive ?? 'true'
+                only_positive: req.query.only_positive ?? 'true',
+                refresh: req.query.refresh
             },
-            timeout: 45000
+            timeout: 65000
         });
         if (result.missingCredentials) {
             return res.status(422).json({
@@ -870,9 +871,53 @@ async function subtrackLiztoProductStock(req, payload) {
     });
 }
 
+async function fetchLiztoStaff(req, locationId = null, refresh = false) {
+    const scope = getScopeKey(req);
+    let effectiveScope = scope;
+
+    const ownCred = await getSavedCredentials(scope.userId, scope.tenantSlug);
+    if (!ownCred) {
+        await ensureCredentialsTable();
+        const { rows } = await dbManager.masterPool.query(
+            `SELECT user_id FROM lizto_credentials WHERE tenant_slug = $1 ORDER BY updated_at DESC LIMIT 1`,
+            [scope.tenantSlug]
+        );
+        if (rows[0]?.user_id) {
+            effectiveScope = {
+                userId: String(rows[0].user_id),
+                tenantSlug: scope.tenantSlug,
+                cacheKey: `${rows[0].user_id}:${scope.tenantSlug}`
+            };
+        }
+    }
+
+    let resolvedLocationId = locationId;
+    if (!resolvedLocationId) {
+        await ensureMappingsTable();
+        const { rows: mapRows } = await dbManager.masterPool.query(
+            'SELECT lizto_location_id FROM lizto_tenant_mappings WHERE tenant_slug = $1 LIMIT 1',
+            [String(scope.tenantSlug)]
+        );
+        if (mapRows[0]?.lizto_location_id) {
+            resolvedLocationId = Number(mapRows[0].lizto_location_id);
+        }
+    }
+
+    return callMicroWithAutoRelogin(effectiveScope, {
+        method: 'get',
+        url: `${LIZTO_SERVICE_URL}/api/staff`,
+        params: {
+            ...(resolvedLocationId ? { location_id: resolvedLocationId } : {}),
+            ...(refresh ? { refresh: 'true' } : {})
+        },
+        timeout: 45000
+    });
+}
+
 router.callMicroWithAutoRelogin = callMicroWithAutoRelogin;
 router.getScopeKey = getScopeKey;
 router.fetchLiztoInventoryProducts = fetchLiztoInventoryProducts;
 router.subtrackLiztoProductStock = subtrackLiztoProductStock;
+router.fetchLiztoStaff = fetchLiztoStaff;
 
 module.exports = router;

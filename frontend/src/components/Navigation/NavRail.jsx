@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageSquare, Brain, Settings, X, LogOut, Send, LayoutDashboard, Menu, ShieldCheck, FileText, FileSpreadsheet, Megaphone, CircleDollarSign, BellRing, BarChart3, LayoutGrid, ArrowLeft, Globe, Package } from 'lucide-react';
+import { MessageSquare, Brain, Settings, X, LogOut, Send, LayoutDashboard, Menu, ShieldCheck, FileText, FileSpreadsheet, Megaphone, CircleDollarSign, BellRing, BarChart3, LayoutGrid, ArrowLeft, Globe, Package, Users } from 'lucide-react';
 import { hasPermission } from '../../utils/permissions';
 
 const NavRail = ({ activeTab, onTabChange, isMobile, isOpen, onClose, onOpen, onLogout, onBulkMessage, isCollapsed, onToggleCollapse, user, isOfficialTenant }) => {
@@ -171,6 +171,15 @@ const NavRail = ({ activeTab, onTabChange, isMobile, isOpen, onClose, onOpen, on
                                 label="Inventario"
                                 active={activeTab === 'inventory'}
                                 onClick={() => { onTabChange('inventory'); onClose(); }}
+                                fullWidth
+                            />
+                        )}
+                        {hasPermission(user, 'specialists') && (
+                            <NavButton
+                                icon={<Users />}
+                                label="Especialistas"
+                                active={activeTab === 'specialists'}
+                                onClick={() => { onTabChange('specialists'); onClose(); }}
                                 fullWidth
                             />
                         )}
@@ -349,6 +358,14 @@ const NavRail = ({ activeTab, onTabChange, isMobile, isOpen, onClose, onOpen, on
                         label="Inventario"
                         active={activeTab === 'inventory'}
                         onClick={() => onTabChange('inventory')}
+                    />
+                )}
+                {hasPermission(user, 'specialists') && (
+                    <NavButton
+                        icon={<Users />}
+                        label="Especialistas"
+                        active={activeTab === 'specialists'}
+                        onClick={() => onTabChange('specialists')}
                     />
                 )}
                 {hasPermission(user, 'bulk') && (

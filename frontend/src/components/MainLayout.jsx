@@ -99,6 +99,7 @@ const MainLayout = ({
                                 {activeTab === 'chat' && 'Chats'}
                                 {activeTab === 'ai' && 'IA'}
                                 {activeTab === 'dashboard' && 'Dashboard'}
+                                {activeTab === 'specialists' && 'Especialistas'}
                                 {activeTab === 'settings' && 'Config'}
                                 {activeTab === 'admin' && 'Administración'}
                             </h1>

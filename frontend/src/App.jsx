@@ -34,6 +34,8 @@ import PaymentsDashboard from './components/Dashboard/PaymentsDashboard';
 import InventoryDashboard from './components/Inventory/InventoryDashboard';
 import RemindersDashboard from './components/Dashboard/RemindersDashboard';
 import LiztoReports from './components/Lizto/LiztoReports';
+import SpecialistsModule from './components/Specialists/SpecialistsModule';
+import SpecialistPublicForm from './components/Specialists/SpecialistPublicForm';
 import BulkActionsBar from './components/Sidebar/BulkActionsBar';
 import AdminPanel from './components/Admin/AdminPanel';
 import Celebration from './components/UI/Celebration';
@@ -1929,6 +1931,7 @@ const AuthenticatedApp = () => {
                 </div>
             )}
             {activeTab === 'ai' && <AIArea isMobile={isMobile} user={user} isGlobalOnly={false} />}
+            {activeTab === 'specialists' && <SpecialistsModule isMobile={isMobile} onNavigateTab={(tab) => setActiveTab(tab)} />}
             {activeTab === 'ai_global' && <AIArea isMobile={isMobile} user={user} isGlobalOnly={true} />}
             {activeTab === 'admin' && <AdminPanel isMobile={isMobile} onNavigateTab={(tab) => setActiveTab(tab)} />}
             {activeTab === 'wa-templates' && <WaTemplates onBulkSend={(tpl) => setActiveTab('wa-bulk')} />}
@@ -2259,6 +2262,11 @@ const App = () => {
     // It intentionally bypasses CRM authentication and never calls the backend.
     if (window.location.pathname.replace(/\/$/, '') === '/prototipo-tiktok') {
         return <TikTokPrototype />;
+    }
+
+    const specialistFormMatch = window.location.pathname.match(/^\/especialista-registro\/([^/]+)\/?$/);
+    if (specialistFormMatch) {
+        return <SpecialistPublicForm token={decodeURIComponent(specialistFormMatch[1])} />;
     }
 
     return (
