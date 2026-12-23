@@ -111,15 +111,16 @@ router.post('/verify', async (req, res) => {
         const phone = normalizePhone(conversation_phone);
         const amtNum = parseFloat(amount);
 
-        // Match by EXACT amount only (last 24 hours)
+        // Match by EXACT amount only (same day, Colombia timezone)
+        const todayStartIso = getColombiaStartIso(0);
         const query = `
             SELECT * FROM payments
             WHERE status IN ('pending', 'verified')
               AND amount = $1
-              AND payment_date >= NOW() - INTERVAL '24 hours'
-            ORDER BY payment_date DESC
+              AND COALESCE(payment_date, created_at) >= $2::timestamptz
+            ORDER BY COALESCE(payment_date, created_at) DESC
         `;
-        const params = [amtNum];
+        const params = [amtNum, todayStartIso];
 
         // NEW: Check if this exact receipt reference has already been verified
         if (reference && String(reference).trim().length >= 4) {
