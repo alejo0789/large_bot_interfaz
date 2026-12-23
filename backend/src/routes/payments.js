@@ -439,8 +439,53 @@ router.post('/trigger-verify', async (req, res) => {
         const webhookUrl = req.tenant?.payment_verify_webhook;
 
         if (!webhookUrl) {
-            return res.status(400).json({
-                error: 'No se ha configurado un webhook de verificación de pagos para esta sede'
+            const fs = require('fs');
+            const path = require('path');
+            const axios = require('axios');
+            const { config } = require('../config/app');
+
+            const aiServiceUrl = (process.env.AI_AGENT_SERVICE_URL || 'http://127.0.0.1:8010').replace(/\/+$/, '');
+            let mediaUrlForAi = String(message.media_url);
+            const uploadsMatch = mediaUrlForAi.match(/\/uploads\/(.+)$/i);
+            if (uploadsMatch) {
+                const relPath = decodeURIComponent(uploadsMatch[1].split('?')[0]);
+                const fullPath = path.join(config.uploadDir, relPath);
+                if (fs.existsSync(fullPath)) {
+                    const ext = path.extname(fullPath).toLowerCase();
+                    const mimeMap = {
+                        '.jpg': 'image/jpeg',
+                        '.jpeg': 'image/jpeg',
+                        '.png': 'image/png',
+                        '.webp': 'image/webp',
+                        '.gif': 'image/gif'
+                    };
+                    const mime = mimeMap[ext] || 'image/jpeg';
+                    const b64 = fs.readFileSync(fullPath).toString('base64');
+                    mediaUrlForAi = `data:${mime};base64,${b64}`;
+                }
+            }
+
+            const headers = { 'Content-Type': 'application/json' };
+            if (process.env.AI_AGENT_INTERNAL_KEY) {
+                headers['X-Internal-Key'] = process.env.AI_AGENT_INTERNAL_KEY;
+            }
+
+            const aiResp = await axios.post(
+                `${aiServiceUrl}/internal/analyze-payment-image`,
+                { media_url: mediaUrlForAi },
+                { headers, timeout: 45000 }
+            );
+
+            const ocr = aiResp.data?.ocr || {};
+            if (!ocr.amount) {
+                return res.status(400).json({
+                    error: 'No se pudo detectar un valor de transferencia en esta imagen.'
+                });
+            }
+
+            return res.json({
+                success: true,
+                n8nResult: { ocr }
             });
         }
         const tenantSlug = req.tenant?.slug || 'unknown';
@@ -476,6 +521,179 @@ router.post('/trigger-verify', async (req, res) => {
 
     } catch (error) {
         console.error('❌ [Payments] trigger-verify error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// ─── Payment Allocations (for linking bank transfers to Lizto deposits) ──────
+
+const allocationsTablesReady = new Set();
+async function ensureAllocationsTable(db) {
+    const ctx = tenantContext.getStore();
+    const slug = ctx?.tenant?.slug || 'default';
+    if (allocationsTablesReady.has(slug)) return;
+    await db.query(`
+        CREATE TABLE IF NOT EXISTS payment_allocations (
+            id SERIAL PRIMARY KEY,
+            payment_id INTEGER NOT NULL REFERENCES payments(id) ON DELETE CASCADE,
+            allocated_amount NUMERIC(12,2) NOT NULL,
+            customer_name VARCHAR(255),
+            customer_phone VARCHAR(80),
+            lizto_transaction_id VARCHAR(120),
+            created_by VARCHAR(120),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    `);
+    await db.query('ALTER TABLE payments ADD COLUMN IF NOT EXISTS reconciled_at TIMESTAMPTZ');
+    await db.query('ALTER TABLE payments ADD COLUMN IF NOT EXISTS reconciled_lizto_doc VARCHAR(120)');
+    allocationsTablesReady.add(slug);
+}
+
+function getColombiaStartIso(offsetDays = 0) {
+    const coDate = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+    if (!offsetDays) return `${coDate}T00:00:00-05:00`;
+    const [y, m, d] = coDate.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + offsetDays));
+    return `${dt.toISOString().slice(0, 10)}T00:00:00-05:00`;
+}
+
+// GET /api/payments/available-for-deposit?amount=20000&include_yesterday=false&search=...
+router.get('/available-for-deposit', async (req, res) => {
+    try {
+        const db = getDb();
+        await ensureAllocationsTable(db);
+
+        const reqAmount = Math.max(1, Number(req.query.amount || 20000));
+        const includeYesterday = String(req.query.include_yesterday || '').toLowerCase() === 'true';
+        const sinceIso = getColombiaStartIso(includeYesterday ? -1 : 0);
+        const search = String(req.query.search || '').trim();
+
+        const params = [reqAmount, sinceIso];
+        let searchClause = '';
+        if (search) {
+            params.push(`%${search}%`);
+            searchClause = `AND (COALESCE(p.payer_name, '') ILIKE $3 OR COALESCE(p.reference, '') ILIKE $3 OR COALESCE(p.email_subject, '') ILIKE $3)`;
+        }
+
+        const { rows } = await db.query(
+            `WITH alloc AS (
+                SELECT
+                    payment_id,
+                    COALESCE(SUM(allocated_amount), 0)::numeric AS allocated_total,
+                    JSON_AGG(
+                        JSON_BUILD_OBJECT(
+                            'id', id,
+                            'amount', allocated_amount,
+                            'customer_name', customer_name,
+                            'created_at', created_at
+                        ) ORDER BY created_at ASC
+                    ) AS allocations
+                FROM payment_allocations
+                GROUP BY payment_id
+            )
+            SELECT
+                p.id,
+                p.reference,
+                p.amount::numeric AS amount,
+                p.bank,
+                p.payer_name,
+                COALESCE(p.payment_date, p.created_at) AS payment_at,
+                COALESCE(a.allocated_total, 0)::numeric AS allocated_total,
+                (p.amount - COALESCE(a.allocated_total, 0))::numeric AS remaining_amount,
+                COALESCE(a.allocations, '[]'::json) AS allocations
+            FROM payments p
+            LEFT JOIN alloc a ON a.payment_id = p.id
+            WHERE COALESCE(p.direction, 'incoming') = 'incoming'
+              AND p.reconciled_at IS NULL
+              AND COALESCE(p.payment_date, p.created_at) >= $2::timestamptz
+              AND (p.amount - COALESCE(a.allocated_total, 0)) >= $1
+              AND (
+                  ABS((p.amount - COALESCE(a.allocated_total, 0)) - $1) < 1
+                  OR (
+                      MOD(ROUND(p.amount)::bigint, ROUND($1)::bigint) = 0
+                      AND p.amount <= ($1 * 4)
+                  )
+              )
+              ${searchClause}
+            ORDER BY
+                CASE WHEN ABS((p.amount - COALESCE(a.allocated_total, 0)) - $1) < 1 THEN 0 ELSE 1 END ASC,
+                CASE WHEN ABS(p.amount - $1) < 1 THEN 0 ELSE 1 END ASC,
+                COALESCE(p.payment_date, p.created_at) DESC
+            LIMIT 40`,
+            params
+        );
+
+        res.json({
+            requested_amount: reqAmount,
+            items: rows.map((r) => ({
+                id: r.id,
+                reference: r.reference || '',
+                amount: Number(r.amount || 0),
+                bank: r.bank || 'Bancolombia',
+                payer_name: r.payer_name || 'Sin nombre',
+                payment_at: r.payment_at,
+                allocated_total: Number(r.allocated_total || 0),
+                remaining_amount: Number(r.remaining_amount || 0),
+                allocations: Array.isArray(r.allocations) ? r.allocations : []
+            }))
+        });
+    } catch (error) {
+        console.error('❌ [Payments] available-for-deposit error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// POST /api/payments/:id/allocate
+router.post('/:id/allocate', async (req, res) => {
+    try {
+        const db = getDb();
+        await ensureAllocationsTable(db);
+
+        const paymentId = Number(req.params.id);
+        const amount = Number(req.body?.amount || 0);
+        if (!paymentId || amount <= 0) {
+            return res.status(400).json({ error: 'ID de pago y monto válidos son requeridos.' });
+        }
+
+        const { rows } = await db.query(
+            `SELECT p.id, p.amount::numeric AS amount,
+                    COALESCE((SELECT SUM(allocated_amount) FROM payment_allocations WHERE payment_id = p.id), 0)::numeric AS allocated_total
+             FROM payments p
+             WHERE p.id = $1`,
+            [paymentId]
+        );
+        if (!rows[0]) {
+            return res.status(404).json({ error: 'Pago bancario no encontrado.' });
+        }
+        const remaining = Number(rows[0].amount) - Number(rows[0].allocated_total);
+        if (remaining + 0.01 < amount) {
+            return res.status(409).json({
+                error: `Este pago solo tiene $${remaining.toLocaleString('es-CO')} disponible para asociar.`
+            });
+        }
+
+        const { rows: inserted } = await db.query(
+            `INSERT INTO payment_allocations (
+                payment_id, allocated_amount, customer_name, customer_phone, lizto_transaction_id, created_by
+            ) VALUES ($1, $2, $3, $4, $5, $6)
+            RETURNING *`,
+            [
+                paymentId,
+                amount,
+                req.body?.customer_name ? String(req.body.customer_name).slice(0, 255) : null,
+                req.body?.customer_phone ? String(req.body.customer_phone).slice(0, 80) : null,
+                req.body?.lizto_transaction_id ? String(req.body.lizto_transaction_id).slice(0, 120) : null,
+                req.user?.username || 'crm'
+            ]
+        );
+
+        res.json({
+            ok: true,
+            allocation: inserted[0],
+            remaining_amount: Math.max(0, remaining - amount)
+        });
+    } catch (error) {
+        console.error('❌ [Payments] allocate error:', error);
         res.status(500).json({ error: error.message });
     }
 });

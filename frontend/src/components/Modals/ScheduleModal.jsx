@@ -360,6 +360,12 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
     const [datasheetTemplates, setDatasheetTemplates] = useState([]);
     const [selectedDatasheetId, setSelectedDatasheetId] = useState('');
     const [customerDatasheets, setCustomerDatasheets] = useState([]);
+    const [showBankPicker, setShowBankPicker] = useState(false);
+    const [bankPayments, setBankPayments] = useState([]);
+    const [bankLoading, setBankLoading] = useState(false);
+    const [bankSearch, setBankSearch] = useState('');
+    const [includeYesterdayBank, setIncludeYesterdayBank] = useState(false);
+    const [selectedBankPayment, setSelectedBankPayment] = useState(null);
 
     // Customer lookup
     const [customerSearching, setCustomerSearching] = useState(false);
@@ -578,6 +584,10 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         setCustomerLookupDone(false);
         setSelectedDatasheetId('');
         setCustomerDatasheets([]);
+        setShowBankPicker(false);
+        setBankPayments([]);
+        setBankSearch('');
+        setSelectedBankPayment(null);
         lastSearchedCedulaRef.current = String(cedula || '').trim();
 
         (async () => {
@@ -718,6 +728,31 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         }
     };
 
+    const searchBankPayments = useCallback(async (overrideSearch = bankSearch, overrideYesterday = includeYesterdayBank) => {
+        const amt = Number(formData.valor || 20000);
+        setBankLoading(true);
+        try {
+            const q = new URLSearchParams({
+                amount: String(amt > 0 ? amt : 20000),
+                include_yesterday: overrideYesterday ? 'true' : 'false'
+            });
+            if (overrideSearch && overrideSearch.trim()) {
+                q.set('search', overrideSearch.trim());
+            }
+            const res = await apiFetch(`/api/payments/available-for-deposit?${q.toString()}`);
+            const json = await res.json().catch(() => ({}));
+            if (res.ok && Array.isArray(json.items)) {
+                setBankPayments(json.items);
+            } else {
+                setBankPayments([]);
+            }
+        } catch (_) {
+            setBankPayments([]);
+        } finally {
+            setBankLoading(false);
+        }
+    }, [formData.valor, bankSearch, includeYesterdayBank]);
+
     const handleSubmit = async (e) => {
         e.preventDefault();
         if (!liztoReady) return;
@@ -827,6 +862,17 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                     } else {
                         const doc = dJson.transaction?.full_consecutive || dJson.transaction?.id;
                         progress.deposit = doc ? `Abono registrado (${doc})` : 'Abono registrado';
+                        if (selectedBankPayment?.id) {
+                            apiFetch(`/api/payments/${selectedBankPayment.id}/allocate`, {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                    amount: Number(formData.valor || 20000),
+                                    customer_name: formData.nombre,
+                                    customer_phone: formData.telefono,
+                                    lizto_transaction_id: doc ? String(doc) : null
+                                })
+                            }).catch(() => {});
+                        }
                     }
                 } catch (depErr) {
                     progress.depositError = depErr.message;
@@ -1304,7 +1350,172 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                                 <Shuffle size={14} />
                                 Random
                             </button>
+                            {formData.abono === 'si' && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const next = !showBankPicker;
+                                        setShowBankPicker(next);
+                                        if (next) {
+                                            setShowVerLibresGrid(false);
+                                            searchBankPayments('');
+                                        }
+                                    }}
+                                    title="Buscar ingreso en Bancolombia disponible para asociar"
+                                    style={{
+                                        height: '36px',
+                                        padding: '0 10px',
+                                        borderRadius: '6px',
+                                        border: '1px solid #0f766e',
+                                        background: showBankPicker ? '#0f766e' : '#f0fdfa',
+                                        color: showBankPicker ? '#ffffff' : '#0f766e',
+                                        fontWeight: 600,
+                                        fontSize: '12.5px',
+                                        cursor: 'pointer',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '5px',
+                                        whiteSpace: 'nowrap'
+                                    }}
+                                >
+                                    <Search size={14} />
+                                    Buscar abono
+                                </button>
+                            )}
                         </div>
+
+                        {selectedBankPayment && (
+                            <div style={{
+                                marginTop: '6px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '8px',
+                                padding: '6px 10px',
+                                borderRadius: '6px',
+                                backgroundColor: '#f0fdf4',
+                                border: '1px solid #86efac',
+                                fontSize: '12px',
+                                color: '#166534'
+                            }}>
+                                <span>
+                                    ✓ Asociado a <strong>{selectedBankPayment.payer_name}</strong> (${Number(selectedBankPayment.amount).toLocaleString('es-CO')}
+                                    {selectedBankPayment.remaining_amount < selectedBankPayment.amount
+                                        ? ` · quedan $${Number(selectedBankPayment.remaining_amount).toLocaleString('es-CO')}`
+                                        : ''})
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedBankPayment(null)}
+                                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#166534', padding: 0 }}
+                                    title="Quitar asociación"
+                                >
+                                    <X size={14} />
+                                </button>
+                            </div>
+                        )}
+
+                        {showBankPicker && formData.abono === 'si' && (
+                            <div style={{
+                                marginTop: '8px',
+                                border: '1px solid #cbd5e1',
+                                borderRadius: '8px',
+                                backgroundColor: '#ffffff',
+                                padding: '8px',
+                                maxHeight: '210px',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '6px'
+                            }}>
+                                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                                    <input
+                                        type="text"
+                                        value={bankSearch}
+                                        onChange={(e) => {
+                                            const val = e.target.value;
+                                            setBankSearch(val);
+                                            searchBankPayments(val, includeYesterdayBank);
+                                        }}
+                                        placeholder="Filtrar por nombre o referencia..."
+                                        style={{ ...inputStyle, padding: '5px 8px', fontSize: '12.5px', flex: 1 }}
+                                    />
+                                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', color: '#475569', whiteSpace: 'nowrap', cursor: 'pointer' }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={includeYesterdayBank}
+                                            onChange={(e) => {
+                                                const checked = e.target.checked;
+                                                setIncludeYesterdayBank(checked);
+                                                searchBankPayments(bankSearch, checked);
+                                            }}
+                                        />
+                                        Incluir ayer
+                                    </label>
+                                </div>
+                                <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                    {bankLoading ? (
+                                        <div style={{ padding: '12px', textAlign: 'center', fontSize: '12px', color: '#64748b' }}>
+                                            Buscando ingresos en el banco...
+                                        </div>
+                                    ) : bankPayments.length === 0 ? (
+                                        <div style={{ padding: '12px', textAlign: 'center', fontSize: '12px', color: '#64748b' }}>
+                                            No hay ingresos disponibles de ${Number(formData.valor || 20000).toLocaleString('es-CO')} o más.
+                                        </div>
+                                    ) : (
+                                        bankPayments.map((bp) => {
+                                            const isPicked = selectedBankPayment?.id === bp.id;
+                                            const isShared = bp.amount > Number(formData.valor || 20000) || bp.allocated_total > 0;
+                                            return (
+                                                <button
+                                                    key={bp.id}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setSelectedBankPayment(bp);
+                                                        setShowBankPicker(false);
+                                                        if (bp.reference && !formData.referencia.trim()) {
+                                                            setFormData((prev) => ({ ...prev, referencia: bp.reference }));
+                                                        }
+                                                    }}
+                                                    style={{
+                                                        textAlign: 'left',
+                                                        padding: '7px 9px',
+                                                        borderRadius: '6px',
+                                                        border: `1px solid ${isPicked ? '#0f766e' : '#e2e8f0'}`,
+                                                        backgroundColor: isPicked ? '#f0fdfa' : '#f8fafc',
+                                                        cursor: 'pointer',
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'space-between',
+                                                        gap: '8px'
+                                                    }}
+                                                >
+                                                    <div style={{ minWidth: 0 }}>
+                                                        <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                            {bp.payer_name}
+                                                        </div>
+                                                        <div style={{ fontSize: '11px', color: '#64748b' }}>
+                                                            {bp.payment_at ? new Date(bp.payment_at).toLocaleString('es-CO', { timeZone: 'America/Bogota', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}
+                                                            {bp.reference ? ` · Ref: ${bp.reference}` : ''}
+                                                            {bp.allocations?.length > 0 ? ` · Ya usado en: ${bp.allocations.map((a) => a.customer_name || 'Cliente').join(', ')}` : ''}
+                                                        </div>
+                                                    </div>
+                                                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                                                        <div style={{ fontSize: '12.5px', fontWeight: 800, color: isShared ? '#b45309' : '#15803d' }}>
+                                                            ${Number(bp.remaining_amount).toLocaleString('es-CO')}
+                                                        </div>
+                                                        {isShared && (
+                                                            <div style={{ fontSize: '10.5px', color: '#92400e' }}>
+                                                                de ${Number(bp.amount).toLocaleString('es-CO')}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </button>
+                                            );
+                                        })
+                                    )}
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     {datasheetTemplates.length > 0 && (
@@ -1389,6 +1600,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                                 especialista_id: String(staffId),
                                 hora: slotTime
                             }));
+                            setShowVerLibresGrid(false);
                         }}
                     />
                 )}

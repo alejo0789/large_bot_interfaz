@@ -960,6 +960,241 @@ router.post('/datasheet-templates/send', async (req, res) => {
     }
 });
 
+// POST /api/lizto/reconcile-bancolombia
+router.post('/reconcile-bancolombia', async (req, res) => {
+    const scope = getScopeKey(req);
+    try {
+        const from = String(req.body?.from || getColombiaIsoDate(0)).slice(0, 10);
+        const to = String(req.body?.to || from).slice(0, 10);
+        const locationId = req.body?.location_id ? Number(req.body.location_id) : null;
+        const tolerance = Math.max(0, Math.min(Number(req.body?.tolerance ?? 200), 1000));
+
+        const liztoResp = await callMicroWithAutoRelogin(scope, {
+            method: 'get',
+            url: `${LIZTO_SERVICE_URL}/api/reports/cash-register-movements`,
+            params: {
+                from,
+                to,
+                ...(locationId ? { location_id: locationId } : {}),
+                pay_method_slug: 'transferencia-bancolombia'
+            },
+            timeout: 45000
+        });
+        if (liztoResp.missingCredentials) {
+            return res.status(422).json({
+                error: 'Primero conecta tu cuenta de Lizto en Reportes Lizto.',
+                needs_credentials: true
+            });
+        }
+
+        const liztoMovements = Array.isArray(liztoResp.resp?.data?.movements)
+            ? liztoResp.resp.data.movements
+            : [];
+
+        const startTs = `${from}T00:00:00-05:00`;
+        const endTs = `${to}T23:59:59.999-05:00`;
+        const { rows: bankRows } = await pool.query(
+            `SELECT id, reference, amount::numeric AS amount, bank, payer_name,
+                    COALESCE(payment_date, created_at) AS dt, email_subject, status
+             FROM payments
+             WHERE COALESCE(direction, 'incoming') = 'incoming'
+               AND COALESCE(payment_date, created_at) >= $1::timestamptz
+               AND COALESCE(payment_date, created_at) <= $2::timestamptz
+             ORDER BY dt ASC`,
+            [startTs, endTs]
+        );
+
+        const toMs = (val) => {
+            if (!val) return 0;
+            const s = String(val);
+            // Lizto dates come as "YYYY-MM-DD HH:MM:SS" in Colombia time (-05:00)
+            const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s)
+                ? s.replace(' ', 'T') + '-05:00'
+                : s;
+            const ms = Date.parse(iso);
+            return Number.isFinite(ms) ? ms : 0;
+        };
+
+        const usedBankIds = new Set();
+        const usedLiztoIdx = new Set();
+        const matched = [];
+
+        // Pass 0: Explicit multi-client associations saved in payment_allocations (e.g. $40k -> 2x $20k)
+        try {
+            const bankIds = bankRows.map((b) => b.id);
+            if (bankIds.length > 0) {
+                const { rows: allocRows } = await pool.query(
+                    `SELECT payment_id, allocated_amount::numeric AS allocated_amount, customer_name, lizto_transaction_id
+                     FROM payment_allocations
+                     WHERE payment_id = ANY($1::int[])`,
+                    [bankIds]
+                );
+                const allocByPayment = new Map();
+                for (const a of allocRows) {
+                    if (!allocByPayment.has(a.payment_id)) allocByPayment.set(a.payment_id, []);
+                    allocByPayment.get(a.payment_id).push(a);
+                }
+
+                for (const bRow of bankRows) {
+                    const allocs = allocByPayment.get(bRow.id);
+                    if (!allocs || allocs.length === 0) continue;
+
+                    const matchedForBank = [];
+                    for (const a of allocs) {
+                        const aAmt = Number(a.allocated_amount || 0);
+                        const txId = String(a.lizto_transaction_id || '').trim();
+                        // Match by transaction/consecutive ID first, then by exact allocated amount
+                        let lIdx = txId
+                            ? liztoMovements.findIndex((m, idx) =>
+                                !usedLiztoIdx.has(idx) &&
+                                (String(m.id || '') === txId || String(m.document || '').includes(txId))
+                            )
+                            : -1;
+                        if (lIdx === -1) {
+                            lIdx = liztoMovements.findIndex((m, idx) =>
+                                !usedLiztoIdx.has(idx) && Math.abs(Number(m.amount || 0) - aAmt) < 0.01
+                            );
+                        }
+                        if (lIdx !== -1) {
+                            usedLiztoIdx.add(lIdx);
+                            matchedForBank.push({ lMov: liztoMovements[lIdx], alloc: a });
+                        }
+                    }
+
+                    if (matchedForBank.length > 0) {
+                        const totalAllocMatched = matchedForBank.reduce((s, x) => s + Number(x.lMov.amount || 0), 0);
+                        if (Math.abs(totalAllocMatched - Number(bRow.amount || 0)) < 0.01) {
+                            usedBankIds.add(bRow.id);
+                        }
+                        for (const item of matchedForBank) {
+                            matched.push({
+                                match_type: 'exact',
+                                diff: 0,
+                                lizto: item.lMov,
+                                bank: {
+                                    id: bRow.id,
+                                    amount: Number(bRow.amount || 0),
+                                    payer_name: `${bRow.payer_name || ''}${item.alloc.customer_name ? ` → ${item.alloc.customer_name}` : ''}`,
+                                    reference: bRow.reference || '',
+                                    dt: bRow.dt,
+                                    status: bRow.status
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        } catch (_) {}
+
+        const runPass = (maxDiff, matchType) => {
+            liztoMovements.forEach((lMov, lIdx) => {
+                if (usedLiztoIdx.has(lIdx)) return;
+                const lAmt = Number(lMov.amount || 0);
+                const lMs = toMs(lMov.date);
+
+                let bestBank = null;
+                let bestScore = Infinity;
+
+                for (const bRow of bankRows) {
+                    if (usedBankIds.has(bRow.id)) continue;
+                    const bAmt = Number(bRow.amount || 0);
+                    const diff = Math.abs(bAmt - lAmt);
+                    if (maxDiff === 0 ? diff >= 0.01 : diff > maxDiff) continue;
+
+                    const timeDiff = (lMs && bRow.dt) ? Math.abs(new Date(bRow.dt).getTime() - lMs) : 0;
+                    const score = diff * 1000000 + timeDiff;
+                    if (score < bestScore) {
+                        bestScore = score;
+                        bestBank = bRow;
+                    }
+                }
+
+                if (bestBank) {
+                    usedLiztoIdx.add(lIdx);
+                    usedBankIds.add(bestBank.id);
+                    const bAmt = Number(bestBank.amount || 0);
+                    matched.push({
+                        match_type: matchType,
+                        diff: Number((bAmt - lAmt).toFixed(2)),
+                        lizto: lMov,
+                        bank: {
+                            id: bestBank.id,
+                            amount: bAmt,
+                            payer_name: bestBank.payer_name || '',
+                            reference: bestBank.reference || '',
+                            dt: bestBank.dt,
+                            status: bestBank.status
+                        }
+                    });
+                }
+            });
+        };
+
+        // Pass 1: Exact amount 1-to-1
+        runPass(0, 'exact');
+        // Pass 2: Small rounding tolerance (e.g. +/- $200 for $161,900 vs $162,000)
+        if (tolerance > 0) {
+            runPass(tolerance, 'rounded');
+        }
+
+        // Mark matched bank payments as reconciled so they don't show up as available in Buscar abono
+        if (matched.length > 0) {
+            try {
+                await pool.query('ALTER TABLE payments ADD COLUMN IF NOT EXISTS reconciled_at TIMESTAMPTZ');
+                await pool.query('ALTER TABLE payments ADD COLUMN IF NOT EXISTS reconciled_lizto_doc VARCHAR(120)');
+                for (const m of matched) {
+                    await pool.query(
+                        `UPDATE payments
+                         SET reconciled_at = COALESCE(reconciled_at, NOW()),
+                             reconciled_lizto_doc = COALESCE(reconciled_lizto_doc, $1)
+                         WHERE id = $2`,
+                        [String(m.lizto.document || '').slice(0, 120), m.bank.id]
+                    );
+                }
+            } catch (recErr) {
+                console.warn('⚠️ No se pudo marcar reconciled_at en payments:', recErr.message);
+            }
+        }
+
+        const unmatchedLizto = liztoMovements.filter((_, idx) => !usedLiztoIdx.has(idx));
+        const unmatchedBank = bankRows
+            .filter((b) => !usedBankIds.has(b.id))
+            .map((b) => ({
+                id: b.id,
+                amount: Number(b.amount || 0),
+                payer_name: b.payer_name || '',
+                reference: b.reference || '',
+                dt: b.dt,
+                status: b.status
+            }));
+
+        const sumAmt = (arr, fn) => arr.reduce((s, x) => s + Number(fn(x) || 0), 0);
+
+        res.json({
+            from,
+            to,
+            location_id: liztoResp.resp?.data?.location_id || locationId,
+            summary: {
+                lizto_count: liztoMovements.length,
+                lizto_total: sumAmt(liztoMovements, (m) => m.amount),
+                bank_count: bankRows.length,
+                bank_total: sumAmt(bankRows, (b) => b.amount),
+                exact_count: matched.filter((m) => m.match_type === 'exact').length,
+                rounded_count: matched.filter((m) => m.match_type === 'rounded').length,
+                unmatched_lizto_count: unmatchedLizto.length,
+                unmatched_lizto_total: sumAmt(unmatchedLizto, (m) => m.amount),
+                unmatched_bank_count: unmatchedBank.length,
+                unmatched_bank_total: sumAmt(unmatchedBank, (b) => b.amount)
+            },
+            matched,
+            unmatched_lizto: unmatchedLizto,
+            unmatched_bank: unmatchedBank
+        });
+    } catch (err) {
+        return handleAxiosError(res, err, 'Error ejecutando conciliación con Lizto');
+    }
+});
+
 // GET /api/lizto/reports/cash-register-income
 router.get('/reports/cash-register-income', async (req, res) => {
     const scope = getScopeKey(req);
