@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckCheck, Check, Clock, Download, FileText, Image as ImageIcon, Mic, Forward, Reply, Trash2, Smile, MoreHorizontal, ChevronDown, Copy, Edit2, Calendar } from 'lucide-react';
+import { CheckCheck, Check, Clock, Download, FileText, Image as ImageIcon, Mic, Forward, Reply, Trash2, Smile, MoreHorizontal, ChevronDown, ChevronUp, Copy, Edit2, Calendar, Loader2 } from 'lucide-react';
 import EmojiPicker from 'emoji-picker-react';
 import { formatTime } from '../../utils/dateUtils';
+import apiFetch from '../../utils/api';
+import { transcribeAudioInBrowser } from '../../utils/audioTranscriber';
 
 /**
  * Message bubble component with media support, reactions, and actions
@@ -24,7 +26,49 @@ const MessageBubble = React.memo(({ message, onForward, onReact, onDelete, onRep
     const [showFullImage, setShowFullImage] = useState(false);
     const [showMenu, setShowMenu] = useState(false);
     const [menuPosition, setMenuPosition] = useState({ x: 0, y: 0 });
+    const [transcription, setTranscription] = useState(message.transcription || '');
+    const [showTranscription, setShowTranscription] = useState(Boolean(message.transcription));
+    const [transcribing, setTranscribing] = useState(false);
+    const [transcribeProgress, setTranscribeProgress] = useState(null);
+    const [transcribeError, setTranscribeError] = useState('');
     const menuRef = useRef(null);
+
+    useEffect(() => {
+        if (message.transcription) {
+            setTranscription(message.transcription);
+        }
+    }, [message.transcription]);
+
+    const handleTranscribeAudio = async () => {
+        if (transcription) {
+            setShowTranscription((prev) => !prev);
+            return;
+        }
+        if (!media_url || transcribing) return;
+        setTranscribing(true);
+        setTranscribeProgress(null);
+        setTranscribeError('');
+        try {
+            const textResult = await transcribeAudioInBrowser(media_url, (pct) => {
+                setTranscribeProgress(pct);
+            });
+            setTranscription(textResult);
+            setShowTranscription(true);
+
+            // Cache in PostgreSQL in background so other advisors see it instantly
+            if (id) {
+                apiFetch(`/api/messages/${encodeURIComponent(id)}/transcription`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ transcription: textResult })
+                }).catch(() => {});
+            }
+        } catch (err) {
+            setTranscribeError(err.message || 'Error al transcribir en el navegador');
+        } finally {
+            setTranscribing(false);
+            setTranscribeProgress(null);
+        }
+    };
 
     // Identify if message is outgoing (from the business/bot)
     // Be broad to catch variations in naming (agent, bot, system, me, ai, etc.)
@@ -283,16 +327,85 @@ const MessageBubble = React.memo(({ message, onForward, onReact, onDelete, onRep
                     <div style={{
                         marginBottom: text ? 'var(--space-2)' : 0,
                         display: 'flex',
-                        alignItems: 'center',
-                        gap: 'var(--space-2)',
+                        flexDirection: 'column',
+                        gap: '6px',
                         backgroundColor: 'rgba(0,0,0,0.05)',
                         padding: 'var(--space-2)',
                         borderRadius: 'var(--radius-md)'
                     }}>
-                        <Mic className="w-5 h-5" style={{ color: 'var(--color-primary)' }} />
-                        <audio controls style={{ flex: 1, height: '36px' }}>
-                            <source src={media_url} />
-                        </audio>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                            <Mic className="w-5 h-5" style={{ color: 'var(--color-primary)', flexShrink: 0 }} />
+                            <audio controls style={{ flex: 1, height: '36px' }}>
+                                <source src={media_url} />
+                            </audio>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleTranscribeAudio();
+                                }}
+                                disabled={transcribing}
+                                style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '5px',
+                                    padding: '3px 9px',
+                                    borderRadius: '999px',
+                                    border: '1px solid rgba(0,0,0,0.12)',
+                                    backgroundColor: 'rgba(255,255,255,0.85)',
+                                    color: '#0f766e',
+                                    fontSize: '0.73rem',
+                                    fontWeight: 600,
+                                    cursor: transcribing ? 'wait' : 'pointer'
+                                }}
+                            >
+                                {transcribing ? (
+                                    <>
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        {transcribeProgress !== null
+                                            ? (transcribeProgress >= 100
+                                                ? 'Iniciando motor WebGPU...'
+                                                : `Cargando modelo (${transcribeProgress}%)...`)
+                                            : 'Transcribiendo...'}
+                                    </>
+                                ) : transcription ? (
+                                    <>
+                                        <FileText className="w-3.5 h-3.5" />
+                                        {showTranscription ? 'Ocultar transcripción' : 'Ver transcripción'}
+                                        {showTranscription ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                    </>
+                                ) : (
+                                    <>
+                                        <FileText className="w-3.5 h-3.5" />
+                                        Transcribir audio
+                                    </>
+                                )}
+                            </button>
+                        </div>
+
+                        {transcribeError && (
+                            <div style={{ fontSize: '0.74rem', color: '#b91c1c', padding: '2px 4px' }}>
+                                {transcribeError}
+                            </div>
+                        )}
+
+                        {showTranscription && transcription && (
+                            <div style={{
+                                fontSize: '0.82rem',
+                                lineHeight: 1.45,
+                                color: '#1e293b',
+                                backgroundColor: 'rgba(255,255,255,0.85)',
+                                borderLeft: '3px solid #0d9488',
+                                borderRadius: '6px',
+                                padding: '7px 10px',
+                                whiteSpace: 'pre-wrap'
+                            }}>
+                                {transcription}
+                            </div>
+                        )}
                     </div>
                 );
 

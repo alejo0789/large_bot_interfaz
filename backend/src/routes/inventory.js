@@ -849,21 +849,38 @@ router.post('/consumptions', async (req, res) => {
 
 // POST /api/inventory/consumptions/:id/approve — Admin approves & deducts stock in Lizto (Uso Interno, code 201)
 router.post('/consumptions/:id/approve', async (req, res) => {
+    const id = Number(req.params.id);
+    let claimed = false;
     try {
         if (!(await checkUserPermission(req, 'inventory_bodega'))) {
             return res.status(403).json({ error: 'Solo administradores o usuarios con permiso de Bodega pueden descontar de Lizto.' });
         }
         await ensureInventoryTables();
 
-        const id = Number(req.params.id);
         if (!id) return res.status(400).json({ error: 'ID inválido.' });
 
-        const { rows } = await pool.query('SELECT * FROM inventory_consumptions WHERE id = $1', [id]);
-        const cons = rows[0];
-        if (!cons) return res.status(404).json({ error: 'Consumo interno no encontrado.' });
-        if (cons.status !== 'pendiente') {
-            return res.status(400).json({ error: `Este consumo ya está en estado '${cons.status}'.` });
+        // Atomic claim: only ONE concurrent request can transition 'pendiente' -> 'procesando'
+        const { rows: claimedRows } = await pool.query(
+            `UPDATE inventory_consumptions
+             SET status = 'procesando'
+             WHERE id = $1 AND status = 'pendiente'
+             RETURNING *`,
+            [id]
+        );
+        const cons = claimedRows[0];
+        if (!cons) {
+            const { rows: existingRows } = await pool.query(
+                'SELECT status FROM inventory_consumptions WHERE id = $1',
+                [id]
+            );
+            if (!existingRows[0]) {
+                return res.status(404).json({ error: 'Consumo interno no encontrado.' });
+            }
+            return res.status(409).json({
+                error: `Este consumo ya está en estado '${existingRows[0].status}'.`
+            });
         }
+        claimed = true;
 
         const { userId, userName } = getUserInfo(req);
         const approvalNote = String(req.body?.approval_note || '').trim() || null;
@@ -883,6 +900,11 @@ router.post('/consumptions/:id/approve', async (req, res) => {
         });
 
         if (liztoResp.missingCredentials) {
+            await pool.query(
+                `UPDATE inventory_consumptions SET status = 'pendiente' WHERE id = $1 AND status = 'procesando'`,
+                [id]
+            );
+            claimed = false;
             return res.status(422).json({
                 error: 'Primero conecta tu cuenta de Lizto en Reportes Lizto para descontar stock.',
                 needs_credentials: true
@@ -896,12 +918,19 @@ router.post('/consumptions/:id/approve', async (req, res) => {
                 approved_by_name = $2,
                 approved_at = NOW(),
                 approval_note = $3
-            WHERE id = $4
+            WHERE id = $4 AND status = 'procesando'
             RETURNING *
         `, [userId, userName, approvalNote, id]);
 
+        claimed = false;
         return res.json({ ok: true, item: updated[0], lizto: liztoResp.resp?.data });
     } catch (err) {
+        if (claimed && id) {
+            await pool.query(
+                `UPDATE inventory_consumptions SET status = 'pendiente' WHERE id = $1 AND status = 'procesando'`,
+                [id]
+            ).catch(() => {});
+        }
         if (err.response?.status === 401) {
             return res.status(422).json({ error: 'Sesión de Lizto expirada. Reconecta en Reportes Lizto.', needs_credentials: true });
         }

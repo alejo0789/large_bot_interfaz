@@ -1061,4 +1061,108 @@ router.put('/messages/:id', asyncHandler(async (req, res) => {
     }
 }));
 
+// POST /api/messages/:id/transcribe - Transcribe an audio message on demand & cache in DB
+router.post('/messages/:id/transcribe', asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const { pool } = require('../config/database');
+    const { config } = require('../config/app');
+    const fs = require('fs');
+    const path = require('path');
+    const axios = require('axios');
+
+    await pool.query('ALTER TABLE messages ADD COLUMN IF NOT EXISTS transcription TEXT');
+
+    const { rows } = await pool.query(
+        `SELECT id, media_type, media_url, transcription
+         FROM messages
+         WHERE whatsapp_id = $1 OR id::text = $1
+         LIMIT 1`,
+        [String(id)]
+    );
+
+    const msg = rows[0];
+    if (!msg) {
+        throw new AppError('Mensaje no encontrado', 404);
+    }
+    if (msg.media_type !== 'audio' || !msg.media_url) {
+        throw new AppError('Este mensaje no contiene un audio para transcribir', 400);
+    }
+    if (msg.transcription && String(msg.transcription).trim()) {
+        return res.json({ transcription: msg.transcription, cached: true });
+    }
+
+    const aiServiceUrl = (process.env.AI_AGENT_SERVICE_URL || 'http://127.0.0.1:8010').replace(/\/+$/, '');
+
+    // If audio is stored locally in /uploads/, inline as data URL so AI service can read it reliably
+    let mediaUrlForAi = String(msg.media_url);
+    const uploadsMatch = mediaUrlForAi.match(/\/uploads\/(.+)$/i);
+    if (uploadsMatch) {
+        const relPath = decodeURIComponent(uploadsMatch[1].split('?')[0]);
+        const fullPath = path.join(config.uploadDir, relPath);
+        if (fs.existsSync(fullPath)) {
+            const ext = path.extname(fullPath).toLowerCase();
+            const mimeMap = {
+                '.ogg': 'audio/ogg',
+                '.opus': 'audio/ogg',
+                '.mp3': 'audio/mpeg',
+                '.wav': 'audio/wav',
+                '.m4a': 'audio/mp4',
+                '.webm': 'audio/webm'
+            };
+            const mime = mimeMap[ext] || 'audio/ogg';
+            const b64 = fs.readFileSync(fullPath).toString('base64');
+            mediaUrlForAi = `data:${mime};base64,${b64}`;
+        }
+    }
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (process.env.AI_AGENT_INTERNAL_KEY) {
+        headers['X-Internal-Key'] = process.env.AI_AGENT_INTERNAL_KEY;
+    }
+
+    const aiResp = await axios.post(
+        `${aiServiceUrl}/internal/transcribe-audio`,
+        { media_url: mediaUrlForAi },
+        { headers, timeout: 45000 }
+    );
+
+    const transcript = String(aiResp.data?.transcript || '').trim();
+    if (!transcript) {
+        throw new AppError('No se pudo obtener la transcripción del audio', 502);
+    }
+
+    await pool.query(
+        'UPDATE messages SET transcription = $1 WHERE id = $2',
+        [transcript, msg.id]
+    );
+
+    return res.json({ transcription: transcript, cached: false });
+}));
+
+// PUT /api/messages/:id/transcription - Save browser-generated audio transcription in DB
+router.put('/messages/:id/transcription', asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const transcript = String(req.body?.transcription || '').trim();
+    if (!transcript) {
+        throw new AppError('La transcripción no puede estar vacía', 400);
+    }
+
+    const { pool } = require('../config/database');
+    await pool.query('ALTER TABLE messages ADD COLUMN IF NOT EXISTS transcription TEXT');
+
+    const { rows } = await pool.query(
+        `UPDATE messages
+         SET transcription = $1
+         WHERE whatsapp_id = $2 OR id::text = $2
+         RETURNING id, transcription`,
+        [transcript, String(id)]
+    );
+
+    if (!rows[0]) {
+        throw new AppError('Mensaje no encontrado', 404);
+    }
+
+    return res.json({ ok: true, transcription: rows[0].transcription });
+}));
+
 module.exports = { router, setSocketIO };

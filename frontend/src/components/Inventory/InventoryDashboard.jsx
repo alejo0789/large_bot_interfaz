@@ -252,7 +252,11 @@ const InventoryDashboard = ({ isMobile, user, onPendingUpdated }) => {
         }
     };
 
+    const approvingIdsRef = React.useRef(new Set());
+
     const handleApproveConsumption = async (id) => {
+        if (approvingIdsRef.current.has(id)) return;
+        approvingIdsRef.current.add(id);
         setConsActionId(id);
         setConsFeedback(null);
         try {
@@ -279,6 +283,7 @@ const InventoryDashboard = ({ isMobile, user, onPendingUpdated }) => {
         } catch (err) {
             setConsFeedback({ type: 'error', text: err.message });
         } finally {
+            approvingIdsRef.current.delete(id);
             setConsActionId(null);
         }
     };

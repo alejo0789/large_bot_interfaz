@@ -4,7 +4,17 @@
  * OPTIMIZED FOR HIGH VOLUME with pagination
  */
 const { pool } = require('../config/database');
+const { tenantContext } = require('../utils/tenantContext');
 const { parseMessageTimestamp } = require('../utils/messageTimestamp');
+
+const transcriptionColumnReady = new Set();
+async function ensureTranscriptionColumn() {
+    const ctx = tenantContext.getStore();
+    const slug = ctx?.tenant?.slug || 'default';
+    if (transcriptionColumnReady.has(slug)) return;
+    await pool.query('ALTER TABLE messages ADD COLUMN IF NOT EXISTS transcription TEXT');
+    transcriptionColumnReady.add(slug);
+}
 
 // Default pagination settings
 const DEFAULT_MESSAGE_LIMIT = 50;
@@ -26,6 +36,7 @@ class MessageService {
             after = null
         } = options;
 
+        await ensureTranscriptionColumn();
         const safeLimit = Math.min(Math.max(1, limit), MAX_MESSAGE_LIMIT);
         const params = [phone];
         let paramIndex = 2;
@@ -64,7 +75,8 @@ class MessageService {
                 reply_to_id,
                 reply_to_text,
                 reply_to_sender,
-                temp_id
+                temp_id,
+                transcription
             FROM messages 
             WHERE conversation_phone = $1 ${cursorCondition}
             ORDER BY timestamp ${orderDirection}
@@ -96,6 +108,7 @@ class MessageService {
                 whatsapp_id: msg.whatsapp_id || null,
                 media_type: msg.media_type || null,
                 media_url: msg.media_url || null,
+                transcription: msg.transcription || null,
                 agentId: msg.agent_id,
                 agentName: msg.agent_name,
                 sender_name: msg.sender_name,
