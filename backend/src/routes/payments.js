@@ -435,88 +435,54 @@ router.post('/trigger-verify', async (req, res) => {
             return res.status(400).json({ error: 'El mensaje debe ser una imagen para verificar el pago' });
         }
 
-        // 2. Fetch the webhook URL from tenant settings (now from master DB via req.tenant)
-        const webhookUrl = req.tenant?.payment_verify_webhook;
+        // 2. Analyze payment receipt directly using ai_agent_service (Gemini OCR)
+        const fs = require('fs');
+        const path = require('path');
+        const axios = require('axios');
+        const { config } = require('../config/app');
 
-        if (!webhookUrl) {
-            const fs = require('fs');
-            const path = require('path');
-            const axios = require('axios');
-            const { config } = require('../config/app');
-
-            const aiServiceUrl = (process.env.AI_AGENT_SERVICE_URL || 'http://127.0.0.1:8010').replace(/\/+$/, '');
-            let mediaUrlForAi = String(message.media_url);
-            const uploadsMatch = mediaUrlForAi.match(/\/uploads\/(.+)$/i);
-            if (uploadsMatch) {
-                const relPath = decodeURIComponent(uploadsMatch[1].split('?')[0]);
-                const fullPath = path.join(config.uploadDir, relPath);
-                if (fs.existsSync(fullPath)) {
-                    const ext = path.extname(fullPath).toLowerCase();
-                    const mimeMap = {
-                        '.jpg': 'image/jpeg',
-                        '.jpeg': 'image/jpeg',
-                        '.png': 'image/png',
-                        '.webp': 'image/webp',
-                        '.gif': 'image/gif'
-                    };
-                    const mime = mimeMap[ext] || 'image/jpeg';
-                    const b64 = fs.readFileSync(fullPath).toString('base64');
-                    mediaUrlForAi = `data:${mime};base64,${b64}`;
-                }
+        const aiServiceUrl = (process.env.AI_AGENT_SERVICE_URL || 'http://127.0.0.1:8010').replace(/\/+$/, '');
+        let mediaUrlForAi = String(message.media_url);
+        const uploadsMatch = mediaUrlForAi.match(/\/uploads\/(.+)$/i);
+        if (uploadsMatch) {
+            const relPath = decodeURIComponent(uploadsMatch[1].split('?')[0]);
+            const fullPath = path.join(config.uploadDir, relPath);
+            if (fs.existsSync(fullPath)) {
+                const ext = path.extname(fullPath).toLowerCase();
+                const mimeMap = {
+                    '.jpg': 'image/jpeg',
+                    '.jpeg': 'image/jpeg',
+                    '.png': 'image/png',
+                    '.webp': 'image/webp',
+                    '.gif': 'image/gif'
+                };
+                const mime = mimeMap[ext] || 'image/jpeg';
+                const b64 = fs.readFileSync(fullPath).toString('base64');
+                mediaUrlForAi = `data:${mime};base64,${b64}`;
             }
+        }
 
-            const headers = { 'Content-Type': 'application/json' };
-            if (process.env.AI_AGENT_INTERNAL_KEY) {
-                headers['X-Internal-Key'] = process.env.AI_AGENT_INTERNAL_KEY;
-            }
+        const headers = { 'Content-Type': 'application/json' };
+        if (process.env.AI_AGENT_INTERNAL_KEY) {
+            headers['X-Internal-Key'] = process.env.AI_AGENT_INTERNAL_KEY;
+        }
 
-            const aiResp = await axios.post(
-                `${aiServiceUrl}/internal/analyze-payment-image`,
-                { media_url: mediaUrlForAi },
-                { headers, timeout: 45000 }
-            );
+        const aiResp = await axios.post(
+            `${aiServiceUrl}/internal/analyze-payment-image`,
+            { media_url: mediaUrlForAi },
+            { headers, timeout: 45000 }
+        );
 
-            const ocr = aiResp.data?.ocr || {};
-            if (!ocr.amount) {
-                return res.status(400).json({
-                    error: 'No se pudo detectar un valor de transferencia en esta imagen.'
-                });
-            }
-
-            return res.json({
-                success: true,
-                n8nResult: { ocr }
+        const ocr = aiResp.data?.ocr || {};
+        if (!ocr.amount) {
+            return res.status(400).json({
+                error: 'No se pudo detectar un valor de transferencia en esta imagen.'
             });
         }
-        const tenantSlug = req.tenant?.slug || 'unknown';
 
-        console.log(`📤 [Payments] Triggering n8n verification: msg=${messageId} url=${webhookUrl}`);
-
-        // 3. Post payload to n8n webhook
-        const fetch = (await import('node-fetch')).default;
-        const response = await fetch(webhookUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                imageUrl: message.media_url,
-                conversation_phone: message.conversation_phone,
-                phone: message.conversation_phone,
-                tenantSlug: tenantSlug,
-                messageId: messageId
-            })
-        });
-
-        if (!response.ok) {
-            const errText = await response.text();
-            throw new Error(`n8n webhook error: ${response.status} - ${errText}`);
-        }
-
-        const n8nResult = await response.json().catch(() => ({}));
-        console.log(`📥 [Payments] n8n verification response:`, n8nResult);
-
-        res.json({
+        return res.json({
             success: true,
-            n8nResult
+            n8nResult: { ocr }
         });
 
     } catch (error) {
