@@ -4,7 +4,6 @@ import { CheckCheck, Check, Clock, Download, FileText, Image as ImageIcon, Mic, 
 import EmojiPicker from 'emoji-picker-react';
 import { formatTime } from '../../utils/dateUtils';
 import apiFetch from '../../utils/api';
-import { transcribeAudioInBrowser } from '../../utils/audioTranscriber';
 
 /**
  * Message bubble component with media support, reactions, and actions
@@ -29,7 +28,6 @@ const MessageBubble = React.memo(({ message, onForward, onReact, onDelete, onRep
     const [transcription, setTranscription] = useState(message.transcription || '');
     const [showTranscription, setShowTranscription] = useState(Boolean(message.transcription));
     const [transcribing, setTranscribing] = useState(false);
-    const [transcribeProgress, setTranscribeProgress] = useState(null);
     const [transcribeError, setTranscribeError] = useState('');
     const menuRef = useRef(null);
 
@@ -44,29 +42,23 @@ const MessageBubble = React.memo(({ message, onForward, onReact, onDelete, onRep
             setShowTranscription((prev) => !prev);
             return;
         }
-        if (!media_url || transcribing) return;
+        if (!id || transcribing) return;
         setTranscribing(true);
-        setTranscribeProgress(null);
         setTranscribeError('');
         try {
-            const textResult = await transcribeAudioInBrowser(media_url, (pct) => {
-                setTranscribeProgress(pct);
+            const res = await apiFetch(`/api/messages/${encodeURIComponent(id)}/transcribe`, {
+                method: 'POST'
             });
-            setTranscription(textResult);
-            setShowTranscription(true);
-
-            // Cache in PostgreSQL in background so other advisors see it instantly
-            if (id) {
-                apiFetch(`/api/messages/${encodeURIComponent(id)}/transcription`, {
-                    method: 'PUT',
-                    body: JSON.stringify({ transcription: textResult })
-                }).catch(() => {});
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || !json.transcription) {
+                throw new Error(json.error || 'No se pudo transcribir el audio');
             }
+            setTranscription(json.transcription);
+            setShowTranscription(true);
         } catch (err) {
-            setTranscribeError(err.message || 'Error al transcribir en el navegador');
+            setTranscribeError(err.message || 'Error al transcribir');
         } finally {
             setTranscribing(false);
-            setTranscribeProgress(null);
         }
     };
 
@@ -365,11 +357,7 @@ const MessageBubble = React.memo(({ message, onForward, onReact, onDelete, onRep
                                 {transcribing ? (
                                     <>
                                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                        {transcribeProgress !== null
-                                            ? (transcribeProgress >= 100
-                                                ? 'Iniciando motor WebGPU...'
-                                                : `Cargando modelo (${transcribeProgress}%)...`)
-                                            : 'Transcribiendo...'}
+                                        Transcribiendo...
                                     </>
                                 ) : transcription ? (
                                     <>
