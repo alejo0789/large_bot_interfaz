@@ -143,6 +143,7 @@ const AuthenticatedApp = () => {
     const [verifyingMessageIds, setVerifyingMessageIds] = useState({});
     const [pendingInventoryShifts, setPendingInventoryShifts] = useState([]);
     const [verificationResult, setVerificationResult] = useState(null);
+    const [verifyModalOffset, setVerifyModalOffset] = useState({ x: 0, y: 0 });
     const [showScheduleModal, setShowScheduleModal] = useState(false);
     const [scheduleMessage, setScheduleMessage] = useState(null);
     const [draftMessage, setDraftMessage] = useState(null);
@@ -1228,6 +1229,7 @@ const AuthenticatedApp = () => {
                     }
                 }
 
+                setVerifyModalOffset({ x: 0, y: 0 });
                 setVerificationResult({
                     ...resultPayload,
                     messageId: rawId
@@ -1977,8 +1979,7 @@ const AuthenticatedApp = () => {
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    backgroundColor: 'rgba(0, 0, 0, 0.65)',
-                    backdropFilter: 'blur(8px)',
+                    backgroundColor: 'rgba(0, 0, 0, 0.35)',
                     zIndex: 9999,
                     display: 'flex',
                     alignItems: 'center',
@@ -1999,15 +2000,49 @@ const AuthenticatedApp = () => {
                     `}</style>
                     <div style={{
                         backgroundColor: 'var(--color-bg-paper, #ffffff)',
-                        padding: '32px',
+                        padding: '24px 32px 32px',
                         borderRadius: '20px',
                         boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
                         width: '100%',
                         maxWidth: '480px',
                         color: 'var(--color-gray-800, #1f2937)',
                         boxSizing: 'border-box',
-                        animation: 'success-pop 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)'
+                        transform: `translate(${verifyModalOffset.x}px, ${verifyModalOffset.y}px)`
                     }}>
+                        {/* DRAG HANDLE */}
+                        <div
+                            onMouseDown={(e) => {
+                                e.preventDefault();
+                                const startX = e.clientX - verifyModalOffset.x;
+                                const startY = e.clientY - verifyModalOffset.y;
+                                const onMove = (ev) => {
+                                    setVerifyModalOffset({ x: ev.clientX - startX, y: ev.clientY - startY });
+                                };
+                                const onUp = () => {
+                                    window.removeEventListener('mousemove', onMove);
+                                    window.removeEventListener('mouseup', onUp);
+                                };
+                                window.addEventListener('mousemove', onMove);
+                                window.addEventListener('mouseup', onUp);
+                            }}
+                            style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '6px',
+                                padding: '4px 0 14px',
+                                marginBottom: '6px',
+                                cursor: 'grab',
+                                userSelect: 'none',
+                                color: '#9ca3af',
+                                fontSize: '11px',
+                                fontWeight: 600
+                            }}
+                            title="Arrastra para mover la ventana"
+                        >
+                            <span style={{ width: '36px', height: '4px', borderRadius: '999px', backgroundColor: '#cbd5e1', display: 'inline-block' }} />
+                            <span>Arrastrar</span>
+                        </div>
                         {/* ICON HEADER */}
                         <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '20px' }}>
                             {verificationResult.matched ? (
