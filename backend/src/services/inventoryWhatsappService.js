@@ -49,7 +49,7 @@ function tokenSimilarity(qTok, pTok) {
 }
 
 function scoreProductMatch(queryRaw, productName) {
-    const qNorm = normalizeText(queryRaw);
+    const qNorm = normalizeText(queryRaw).replace(/\bm\b/g, 'mascarilla');
     const pNorm = normalizeText(productName);
     if (!qNorm || !pNorm) return 0;
     if (qNorm === pNorm) return 1.0;
@@ -81,15 +81,55 @@ function scoreProductMatch(queryRaw, productName) {
     // Slight preference for products with similar token count (so "aurora" prefers "AURORA FRUTAL" over "60 ML AURORA FRUTAL" unless "60" is in query)
     const lengthPenalty = Math.abs(pTokens.length - qTokens.length) * 0.03;
 
-    // Mini 60ml vs full-size disambiguation:
-    // If query mentions "60", boost 60ml products; if query does NOT mention "60", slightly prefer full-size over 60ml.
+    // Size & presentation disambiguation:
+    // - Explicit size (60, 200, 500, 1000 ml) strongly prefers matching size and penalizes other sizes.
+    // - Without explicit size: prefer 1000 ml over 200/60 ml (unless "mascarilla" is requested, which defaults to 500).
+    // - "mascarilla" in query prefers mascarilla products; without "mascarilla", penalize mascarilla products.
     const qCompact = qNorm.replace(/\s+/g, '');
     const pCompact = pNorm.replace(/\s+/g, '');
-    const qHas60 = /\b60(?:ml)?\b/.test(qNorm) || qCompact.includes('60ml');
-    const pIs60 = /\b60\s*ml\b/.test(pNorm) || pCompact.includes('60ml');
+
+    const hasSize = (norm, compact, n) =>
+        new RegExp(`\\b${n}(?:\\s*ml|\\s*g(?:r)?)?\\b`).test(norm) || compact.includes(`${n}ml`);
+
+    const qSizes = {
+        60: hasSize(qNorm, qCompact, 60),
+        200: hasSize(qNorm, qCompact, 200),
+        500: hasSize(qNorm, qCompact, 500),
+        1000: hasSize(qNorm, qCompact, 1000) || /\b1\s*l(?:itro)?\b/.test(qNorm)
+    };
+    const pSizes = {
+        60: hasSize(pNorm, pCompact, 60),
+        200: hasSize(pNorm, pCompact, 200),
+        500: hasSize(pNorm, pCompact, 500),
+        1000: hasSize(pNorm, pCompact, 1000) || /\b1\s*l(?:itro)?\b/.test(pNorm)
+    };
+
+    const qHasAnySize = Object.values(qSizes).some(Boolean);
+    const pHasAnySize = Object.values(pSizes).some(Boolean);
+    const qHasMascarilla = /\bmascaril/.test(qNorm);
+    const pIsMascarilla = /\bmascaril/.test(pNorm);
+
     let sizeBonus = 0;
-    if (qHas60 && pIs60) sizeBonus += 0.15;
-    if (!qHas60 && pIs60) sizeBonus -= 0.08;
+    if (qHasAnySize) {
+        const matchedExactSize = [60, 200, 500, 1000].some((sz) => qSizes[sz] && pSizes[sz]);
+        if (matchedExactSize) {
+            sizeBonus += 0.25;
+        } else if (pHasAnySize) {
+            sizeBonus -= 0.25;
+        }
+    } else if (!qHasMascarilla) {
+        if (pSizes[1000]) sizeBonus += 0.20;
+        if (pSizes[200] || pSizes[60]) sizeBonus -= 0.15;
+    } else {
+        if (pSizes[500]) sizeBonus += 0.10;
+    }
+
+    if (qHasMascarilla) {
+        sizeBonus += pIsMascarilla ? 0.30 : -0.25;
+    } else if (pIsMascarilla) {
+        sizeBonus -= 0.25;
+    }
+
     if (pNorm.startsWith(qNorm)) sizeBonus += 0.05;
 
     return Math.max(0, avgQueryCoverage - lengthPenalty + sizeBonus);
