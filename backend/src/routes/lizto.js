@@ -1156,7 +1156,6 @@ router.post('/reconcile-bancolombia', async (req, res) => {
             }
         }
 
-        const unmatchedLizto = liztoMovements.filter((_, idx) => !usedLiztoIdx.has(idx));
         const unmatchedBank = bankRows
             .filter((b) => !usedBankIds.has(b.id))
             .map((b) => ({
@@ -1167,6 +1166,88 @@ router.post('/reconcile-bancolombia', async (req, res) => {
                 dt: b.dt,
                 status: b.status
             }));
+
+        const normalizeNameTokens = (str) => {
+            if (!str) return [];
+            const stop = new Set(['de', 'la', 'el', 'del', 'los', 'las', 'y']);
+            return String(str)
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .replace(/[^a-z0-9\s]/g, ' ')
+                .split(/\s+/)
+                .filter((w) => w.length >= 2 && !stop.has(w));
+        };
+
+        const computeNameSimilarity = (a, b) => {
+            const ta = normalizeNameTokens(a);
+            const tb = normalizeNameTokens(b);
+            if (ta.length === 0 || tb.length === 0) return 0;
+            const setB = new Set(tb);
+            let matches = 0;
+            for (const w of ta) {
+                if (setB.has(w) || tb.some((wb) => wb.includes(w) || w.includes(wb))) {
+                    matches += 1;
+                }
+            }
+            return matches / Math.min(ta.length, tb.length);
+        };
+
+        const rawUnmatchedLizto = liztoMovements.filter((_, idx) => !usedLiztoIdx.has(idx));
+        const unmatchedLizto = rawUnmatchedLizto.map((lMov) => {
+            const lAmt = Number(lMov.amount || 0);
+            const lMs = toMs(lMov.date);
+            const lName = lMov.customer_name || '';
+
+            const suggestions = unmatchedBank
+                .map((b) => {
+                    const bAmt = Number(b.amount || 0);
+                    const amountDiff = Math.abs(bAmt - lAmt);
+                    const bMs = b.dt ? new Date(b.dt).getTime() : 0;
+                    const timeDiffMin = (lMs && bMs) ? Math.round(Math.abs(bMs - lMs) / 60000) : null;
+                    const nameScore = lName ? computeNameSimilarity(lName, b.payer_name) : 0;
+
+                    const amountScale = Math.max(lAmt * 0.25, 10000);
+                    const amountScore = Math.max(0, 1 - amountDiff / amountScale);
+                    const timeScore = timeDiffMin !== null ? Math.max(0, 1 - timeDiffMin / 240) : 0;
+
+                    const isRelevant =
+                        nameScore >= 0.4 ||
+                        (amountScore > 0 && (timeDiffMin === null || timeDiffMin <= 360)) ||
+                        (timeDiffMin !== null && timeDiffMin <= 60 && amountDiff <= Math.max(20000, lAmt * 0.5));
+
+                    if (!isRelevant) return null;
+
+                    const score = nameScore > 0
+                        ? (0.40 * amountScore + 0.30 * timeScore + 0.30 * nameScore)
+                        : (0.55 * amountScore + 0.45 * timeScore);
+
+                    const reasons = [];
+                    if (timeDiffMin !== null && timeDiffMin <= 60) reasons.push('Hora cercana');
+                    if (amountDiff <= Math.max(5000, lAmt * 0.1)) reasons.push('Valor cercano');
+                    if (nameScore >= 0.4) reasons.push('Nombre similar');
+
+                    return {
+                        bank_id: b.id,
+                        amount: bAmt,
+                        diff: Number((bAmt - lAmt).toFixed(2)),
+                        payer_name: b.payer_name,
+                        reference: b.reference,
+                        dt: b.dt,
+                        time_diff_min: timeDiffMin,
+                        score: Math.round(score * 100),
+                        reasons
+                    };
+                })
+                .filter(Boolean)
+                .sort((a, b) => b.score - a.score)
+                .slice(0, 3);
+
+            return {
+                ...lMov,
+                suggestions
+            };
+        });
 
         const sumAmt = (arr, fn) => arr.reduce((s, x) => s + Number(fn(x) || 0), 0);
 

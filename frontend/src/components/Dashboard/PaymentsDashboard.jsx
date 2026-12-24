@@ -1215,16 +1215,71 @@ const PaymentsDashboard = ({ isMobile }) => {
                                                         <th style={{ padding: '8px' }}>Documento</th>
                                                         <th style={{ padding: '8px' }}>Cód. Verif.</th>
                                                         <th style={{ padding: '8px', textAlign: 'right' }}>Valor</th>
+                                                        <th style={{ padding: '8px' }}>Posible coincidencia (Banco)</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
                                                     {reconcileData.unmatched_lizto.map((m, i) => (
-                                                        <tr key={`${m.id}-${i}`} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                                        <tr key={`${m.id}-${i}`} style={{ borderBottom: '1px solid #f1f5f9', verticalAlign: 'top' }}>
                                                             <td style={{ padding: '8px', color: '#475569' }}>{m.date}</td>
-                                                            <td style={{ padding: '8px', fontWeight: 600, color: '#0f172a' }}>{m.document}</td>
+                                                            <td style={{ padding: '8px', fontWeight: 600, color: '#0f172a' }}>
+                                                                {m.document}
+                                                                {m.customer_name && (
+                                                                    <div style={{ fontSize: '0.75rem', fontWeight: 400, color: '#64748b' }}>
+                                                                        {m.customer_name}
+                                                                    </div>
+                                                                )}
+                                                            </td>
                                                             <td style={{ padding: '8px', color: '#64748b' }}>{m.verification_code || '—'}</td>
                                                             <td style={{ padding: '8px', textAlign: 'right', fontWeight: 700, color: '#dc2626' }}>
                                                                 ${Number(m.amount || 0).toLocaleString('es-CO')}
+                                                            </td>
+                                                            <td style={{ padding: '8px', fontSize: '0.78rem' }}>
+                                                                {Array.isArray(m.suggestions) && m.suggestions.length > 0 ? (
+                                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                                                        {m.suggestions.map((s) => (
+                                                                            <div
+                                                                                key={s.bank_id}
+                                                                                style={{
+                                                                                    padding: '6px 8px',
+                                                                                    borderRadius: '6px',
+                                                                                    backgroundColor: '#fffbeb',
+                                                                                    border: '1px solid #fde68a'
+                                                                                }}
+                                                                            >
+                                                                                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontWeight: 600, color: '#0f172a' }}>
+                                                                                    <span>{s.payer_name || 'Sin pagador'}</span>
+                                                                                    <span style={{ color: '#b45309' }}>
+                                                                                        ${Number(s.amount || 0).toLocaleString('es-CO')}
+                                                                                        {s.diff !== 0 && ` (${s.diff > 0 ? '+' : ''}$${Number(s.diff).toLocaleString('es-CO')})`}
+                                                                                    </span>
+                                                                                </div>
+                                                                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '2px', color: '#64748b', fontSize: '0.73rem' }}>
+                                                                                    <span>
+                                                                                        {s.dt ? new Date(s.dt).toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit' }) : '—'}
+                                                                                        {s.time_diff_min !== null && ` (±${s.time_diff_min} min)`}
+                                                                                    </span>
+                                                                                    {Array.isArray(s.reasons) && s.reasons.map((r) => (
+                                                                                        <span
+                                                                                            key={r}
+                                                                                            style={{
+                                                                                                backgroundColor: '#fef3c7',
+                                                                                                color: '#92400e',
+                                                                                                padding: '1px 5px',
+                                                                                                borderRadius: '4px',
+                                                                                                fontWeight: 600
+                                                                                            }}
+                                                                                        >
+                                                                                            {r}
+                                                                                        </span>
+                                                                                    ))}
+                                                                                </div>
+                                                                            </div>
+                                                                        ))}
+                                                                    </div>
+                                                                ) : (
+                                                                    <span style={{ color: '#94a3b8' }}>Sin coincidencias cercanas</span>
+                                                                )}
                                                             </td>
                                                         </tr>
                                                     ))}
