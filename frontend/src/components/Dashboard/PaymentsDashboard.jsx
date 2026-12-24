@@ -1336,7 +1336,14 @@ const PaymentsDashboard = ({ isMobile }) => {
                                             <tbody>
                                                 {reconcileData.matched.map((m, i) => (
                                                     <tr key={`${m.lizto.id}-${m.bank.id}-${i}`} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                                        <td style={{ padding: '8px', fontWeight: 600 }}>{m.lizto.document} <span style={{ color: '#64748b', fontWeight: 400 }}>({m.lizto.date?.slice(11, 16)})</span></td>
+                                                        <td style={{ padding: '8px', fontWeight: 600 }}>
+                                                            {m.lizto.document} <span style={{ color: '#64748b', fontWeight: 400 }}>({m.lizto.date?.slice(11, 16)})</span>
+                                                            {m.lizto.customer_name && (
+                                                                <div style={{ fontSize: '0.75rem', fontWeight: 400, color: '#64748b' }}>
+                                                                    {m.lizto.customer_name}
+                                                                </div>
+                                                            )}
+                                                        </td>
                                                         <td style={{ padding: '8px' }}>{m.bank.payer_name || '—'}</td>
                                                         <td style={{ padding: '8px', textAlign: 'right' }}>${Number(m.lizto.amount).toLocaleString('es-CO')}</td>
                                                         <td style={{ padding: '8px', textAlign: 'right', fontWeight: 700, color: '#15803d' }}>${Number(m.bank.amount).toLocaleString('es-CO')}</td>
