@@ -348,7 +348,7 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
                         <strong>{pendingSlot.staffName}</strong> · <strong>{pendingSlot.time}</strong>
                         {selectedTime && pendingSlot.time !== selectedTime && (
                             <span style={{ color: '#6d28d9', marginLeft: 6 }}>
-                                (hora actual: {selectedTime})
+                                (hora solicitada: {selectedTime})
                             </span>
                         )}
                     </div>
@@ -1387,7 +1387,24 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                                 <input name="telefono" value={formData.telefono} onChange={handleChange} style={inputStyle} />
                             </div>
                             <div style={{ gridColumn: '1 / -1' }}>
-                                <label style={labelStyle}>Correo</label>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                                    <label style={{ ...labelStyle, marginBottom: 0 }}>Correo</label>
+                                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', color: '#475569', cursor: 'pointer', fontWeight: 600 }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={formData.correo.trim().toLowerCase() === 'sincorreo@gmail.com'}
+                                            onChange={(e) => {
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    correo: e.target.checked
+                                                        ? 'sincorreo@gmail.com'
+                                                        : (prev.correo.trim().toLowerCase() === 'sincorreo@gmail.com' ? '' : prev.correo)
+                                                }));
+                                            }}
+                                        />
+                                        Sin correo
+                                    </label>
+                                </div>
                                 <input type="email" name="correo" value={formData.correo} onChange={handleChange} style={inputStyle} />
                             </div>
                         </div>
