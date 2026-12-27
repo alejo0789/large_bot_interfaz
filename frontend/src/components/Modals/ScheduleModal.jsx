@@ -106,10 +106,10 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
     useEffect(() => { setPendingSlot(null); }, [date]);
 
     const totalHeight = GRID_HOURS.length * HOUR_HEIGHT;
-    const activeStaffId = pendingSlot ? pendingSlot.staffId : selectedStaffId;
-    const activeTime = pendingSlot ? pendingSlot.time : selectedTime;
-    const reqStartMin = activeTime ? timeToMinutes(activeTime) : -1;
+    const reqStartMin = selectedTime ? timeToMinutes(selectedTime) : -1;
     const reqEndMin = reqStartMin >= 0 ? reqStartMin + Math.max(15, selectedDuration || 60) : -1;
+    const pendStartMin = pendingSlot?.time ? timeToMinutes(pendingSlot.time) : -1;
+    const pendEndMin = pendStartMin >= 0 ? pendStartMin + Math.max(15, selectedDuration || 60) : -1;
 
     return (
         <div style={{
@@ -197,7 +197,8 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
 
                     {/* Specialist columns */}
                     {specialists.map((esp) => {
-                        const isSelectedCol = String(esp.id) === String(activeStaffId);
+                        const isSelectedCol = String(esp.id) === String(selectedStaffId);
+                        const isPendingCol = pendingSlot && String(esp.id) === String(pendingSlot.staffId);
                         const firstName = String(esp.full_name || '').split(' ')[0];
                         return (
                             <div
@@ -263,7 +264,7 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
                                         );
                                     })}
 
-                                    {/* Selected slot preview */}
+                                    {/* Confirmed / initial selected slot (purple) */}
                                     {isSelectedCol && reqStartMin >= GRID_START_HOUR * 60 && reqEndMin > reqStartMin && (
                                         <div
                                             style={{
@@ -271,56 +272,105 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
                                                 left: 2,
                                                 right: 2,
                                                 top: ((reqStartMin - GRID_START_HOUR * 60) / 60) * HOUR_HEIGHT,
-                                                height: Math.max(pendingSlot ? 52 : 16, ((Math.min(reqEndMin, GRID_END_HOUR * 60) - reqStartMin) / 60) * HOUR_HEIGHT),
-                                                background: pendingSlot ? 'rgba(237, 233, 254, 0.96)' : 'rgba(124, 58, 237, 0.2)',
-                                                border: pendingSlot ? '2px dashed #6d28d9' : '2px solid #7c3aed',
+                                                height: Math.max(16, ((Math.min(reqEndMin, GRID_END_HOUR * 60) - reqStartMin) / 60) * HOUR_HEIGHT),
+                                                background: 'rgba(124, 58, 237, 0.2)',
+                                                border: '2px solid #7c3aed',
                                                 borderRadius: 6,
-                                                pointerEvents: pendingSlot ? 'auto' : 'none',
-                                                zIndex: pendingSlot ? 5 : 2,
+                                                pointerEvents: 'none',
+                                                zIndex: 2,
+                                                padding: '2px 4px',
+                                                boxSizing: 'border-box',
+                                                fontSize: '9.5px',
+                                                fontWeight: 700,
+                                                color: '#5b21b6',
+                                                overflow: 'hidden'
+                                            }}
+                                        >
+                                            Tu cita ({selectedTime})
+                                        </div>
+                                    )}
+
+                                    {/* Pending clicked slot (gray until confirmed) */}
+                                    {isPendingCol && pendStartMin >= GRID_START_HOUR * 60 && pendEndMin > pendStartMin && (
+                                        <div
+                                            style={{
+                                                position: 'absolute',
+                                                left: 2,
+                                                right: 2,
+                                                top: ((pendStartMin - GRID_START_HOUR * 60) / 60) * HOUR_HEIGHT,
+                                                height: Math.max(
+                                                    selectedTime && pendingSlot.time !== selectedTime ? 72 : 52,
+                                                    ((Math.min(pendEndMin, GRID_END_HOUR * 60) - pendStartMin) / 60) * HOUR_HEIGHT
+                                                ),
+                                                background: 'rgba(241, 245, 249, 0.96)',
+                                                border: '2px dashed #64748b',
+                                                borderRadius: 6,
+                                                pointerEvents: 'auto',
+                                                zIndex: 5,
                                                 padding: '3px 4px',
                                                 boxSizing: 'border-box',
                                                 fontSize: '9.5px',
                                                 fontWeight: 700,
-                                                color: '#4c1d95',
+                                                color: '#1e293b',
                                                 overflow: 'hidden',
                                                 display: 'flex',
                                                 flexDirection: 'column',
                                                 justifyContent: 'flex-start',
                                                 gap: '4px',
-                                                boxShadow: pendingSlot ? '0 4px 10px rgba(109,40,217,0.22)' : 'none'
+                                                boxShadow: '0 4px 10px rgba(15,23,42,0.16)'
                                             }}
                                         >
-                                            {pendingSlot ? (
-                                                <>
-                                                    <div style={{ lineHeight: 1.15 }}>
-                                                        <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                            {firstName} · <span style={{ color: '#6d28d9' }}>{pendingSlot.time}</span>
-                                                        </div>
-                                                    </div>
-                                                    <button
-                                                        type="button"
-                                                        onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            onPickSlot(pendingSlot.staffId, pendingSlot.time);
-                                                            setPendingSlot(null);
-                                                        }}
-                                                        style={{
-                                                            width: '100%',
-                                                            padding: '3px 4px',
-                                                            borderRadius: '4px',
-                                                            border: 'none',
-                                                            background: '#6d28d9',
-                                                            color: 'white',
-                                                            fontSize: '9.5px',
-                                                            fontWeight: 700,
-                                                            cursor: 'pointer'
-                                                        }}
-                                                    >
-                                                        Confirmar
-                                                    </button>
-                                                </>
-                                            ) : (
-                                                `Tu cita (${activeTime})`
+                                            <div style={{ lineHeight: 1.15 }}>
+                                                <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                    {firstName} · <span style={{ color: '#475569' }}>{pendingSlot.time}</span>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    onPickSlot(pendingSlot.staffId, pendingSlot.time);
+                                                    setPendingSlot(null);
+                                                }}
+                                                style={{
+                                                    width: '100%',
+                                                    padding: '3px 4px',
+                                                    borderRadius: '4px',
+                                                    border: 'none',
+                                                    background: '#334155',
+                                                    color: 'white',
+                                                    fontSize: '9.5px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer'
+                                                }}
+                                            >
+                                                Confirmar
+                                            </button>
+                                            {selectedTime && pendingSlot.time !== selectedTime && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onPickSlot(pendingSlot.staffId, selectedTime);
+                                                        setPendingSlot(null);
+                                                    }}
+                                                    style={{
+                                                        width: '100%',
+                                                        padding: '2px 4px',
+                                                        borderRadius: '4px',
+                                                        border: '1px solid #94a3b8',
+                                                        background: 'white',
+                                                        color: '#334155',
+                                                        fontSize: '8.5px',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                        whiteSpace: 'nowrap',
+                                                        overflow: 'hidden',
+                                                        textOverflow: 'ellipsis'
+                                                    }}
+                                                >
+                                                    Solicitada: {selectedTime}
+                                                </button>
                                             )}
                                         </div>
                                     )}
@@ -427,6 +477,8 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
     const [stepResults, setStepResults] = useState(null);
     const [bookingSuccess, setBookingSuccess] = useState(false);
     const [restoredDraft, setRestoredDraft] = useState(false);
+    const [modalSize, setModalSize] = useState(null);
+    const modalRef = React.useRef(null);
     const wasOpenRef = React.useRef(false);
     const lastSearchedCedulaRef = React.useRef('');
     const draftsRef = React.useRef({});
@@ -1052,9 +1104,39 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         }
     };
 
-    if (!isOpen) return null;
-
     const showCalendarPanel = showVerLibresGrid && especialistas.length > 0 && !bookingSuccess;
+
+    useEffect(() => {
+        setModalSize(null);
+    }, [showCalendarPanel, isOpen]);
+
+    const startResize = useCallback((edge, e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = modalRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const startW = rect.width;
+        const startH = rect.height;
+
+        const onMove = (ev) => {
+            const maxW = Math.round(window.innerWidth * 0.96);
+            const maxH = Math.round(window.innerHeight * 0.95);
+            setModalSize({
+                width: edge === 'bottom' ? startW : Math.min(maxW, Math.max(420, Math.round(startW + (ev.clientX - startX)))),
+                height: edge === 'right' ? startH : Math.min(maxH, Math.max(320, Math.round(startH + (ev.clientY - startY))))
+            });
+        };
+        const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+    }, []);
+
+    if (!isOpen) return null;
 
     return (
         <div
@@ -1072,6 +1154,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
             }}
         >
             <motion.div
+                ref={modalRef}
                 key={showCalendarPanel ? 'expanded' : 'compact'}
                 className="modal-content"
                 drag
@@ -1079,24 +1162,44 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                 dragListener={false}
                 dragMomentum={false}
                 onPointerDown={(e) => {
-                    if (!e.target.closest('input, select, textarea, button, a, label')) {
+                    if (!e.target.closest('input, select, textarea, button, a, label, [data-resize-handle]')) {
                         dragControls.start(e);
                     }
                 }}
                 style={{
+                    position: 'relative',
                     background: 'white',
                     borderRadius: '12px',
                     border: '1px solid #cbd5e1',
-                    width: '100%',
+                    width: modalSize?.width ? `${modalSize.width}px` : '100%',
+                    height: modalSize?.height ? `${modalSize.height}px` : 'auto',
                     pointerEvents: 'auto',
-                    maxWidth: showCalendarPanel ? '1140px' : '540px',
+                    maxWidth: modalSize?.width ? '96vw' : (showCalendarPanel ? '1140px' : '540px'),
                     padding: '20px',
-                    maxHeight: '88vh',
+                    maxHeight: modalSize?.height ? '95vh' : '88vh',
                     overflowY: 'auto',
                     boxShadow: '0px 22px 50px rgba(15,23,42,0.28)',
-                    transition: 'max-width 0.2s ease'
+                    transition: modalSize ? 'none' : 'max-width 0.2s ease'
                 }}
             >
+                <div
+                    data-resize-handle="right"
+                    onPointerDown={(e) => startResize('right', e)}
+                    title="Arrastra para ampliar el ancho"
+                    style={{ position: 'absolute', top: 12, bottom: 16, right: 0, width: 8, cursor: 'ew-resize', zIndex: 20 }}
+                />
+                <div
+                    data-resize-handle="bottom"
+                    onPointerDown={(e) => startResize('bottom', e)}
+                    title="Arrastra para ampliar el alto"
+                    style={{ position: 'absolute', left: 12, right: 16, bottom: 0, height: 8, cursor: 'ns-resize', zIndex: 20 }}
+                />
+                <div
+                    data-resize-handle="corner"
+                    onPointerDown={(e) => startResize('corner', e)}
+                    title="Arrastra para ampliar"
+                    style={{ position: 'absolute', right: 0, bottom: 0, width: 16, height: 16, cursor: 'nwse-resize', zIndex: 21 }}
+                />
                 <div
                     style={{
                         display: 'flex',
