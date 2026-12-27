@@ -1998,33 +1998,38 @@ const AuthenticatedApp = () => {
                             100% { transform: scale(1); opacity: 1; }
                         }
                     `}</style>
-                    <div style={{
-                        backgroundColor: 'var(--color-bg-paper, #ffffff)',
-                        padding: '24px 32px 32px',
-                        borderRadius: '20px',
-                        boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-                        width: '100%',
-                        maxWidth: '480px',
-                        color: 'var(--color-gray-800, #1f2937)',
-                        boxSizing: 'border-box',
-                        transform: `translate(${verifyModalOffset.x}px, ${verifyModalOffset.y}px)`
-                    }}>
+                    <div
+                        onMouseDown={(e) => {
+                            if (e.target.closest('button, input, label, select, textarea, a')) return;
+                            e.preventDefault();
+                            const startX = e.clientX - verifyModalOffset.x;
+                            const startY = e.clientY - verifyModalOffset.y;
+                            const onMove = (ev) => {
+                                setVerifyModalOffset({ x: ev.clientX - startX, y: ev.clientY - startY });
+                            };
+                            const onUp = () => {
+                                window.removeEventListener('mousemove', onMove);
+                                window.removeEventListener('mouseup', onUp);
+                            };
+                            window.addEventListener('mousemove', onMove);
+                            window.addEventListener('mouseup', onUp);
+                        }}
+                        style={{
+                            backgroundColor: 'var(--color-bg-paper, #ffffff)',
+                            padding: '24px 32px 32px',
+                            borderRadius: '20px',
+                            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+                            width: '100%',
+                            maxWidth: '480px',
+                            color: 'var(--color-gray-800, #1f2937)',
+                            boxSizing: 'border-box',
+                            cursor: 'grab',
+                            userSelect: 'none',
+                            transform: `translate(${verifyModalOffset.x}px, ${verifyModalOffset.y}px)`
+                        }}
+                    >
                         {/* DRAG HANDLE */}
                         <div
-                            onMouseDown={(e) => {
-                                e.preventDefault();
-                                const startX = e.clientX - verifyModalOffset.x;
-                                const startY = e.clientY - verifyModalOffset.y;
-                                const onMove = (ev) => {
-                                    setVerifyModalOffset({ x: ev.clientX - startX, y: ev.clientY - startY });
-                                };
-                                const onUp = () => {
-                                    window.removeEventListener('mousemove', onMove);
-                                    window.removeEventListener('mouseup', onUp);
-                                };
-                                window.addEventListener('mousemove', onMove);
-                                window.addEventListener('mouseup', onUp);
-                            }}
                             style={{
                                 display: 'flex',
                                 alignItems: 'center',
@@ -2032,13 +2037,11 @@ const AuthenticatedApp = () => {
                                 gap: '6px',
                                 padding: '4px 0 14px',
                                 marginBottom: '6px',
-                                cursor: 'grab',
-                                userSelect: 'none',
                                 color: '#9ca3af',
                                 fontSize: '11px',
                                 fontWeight: 600
                             }}
-                            title="Arrastra para mover la ventana"
+                            title="Arrastra desde cualquier parte para mover la ventana"
                         >
                             <span style={{ width: '36px', height: '4px', borderRadius: '999px', backgroundColor: '#cbd5e1', display: 'inline-block' }} />
                             <span>Arrastrar</span>
