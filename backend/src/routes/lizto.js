@@ -1024,7 +1024,7 @@ router.post('/reconcile-bancolombia', async (req, res) => {
             const bankIds = bankRows.map((b) => b.id);
             if (bankIds.length > 0) {
                 const { rows: allocRows } = await pool.query(
-                    `SELECT payment_id, allocated_amount::numeric AS allocated_amount, customer_name, lizto_transaction_id
+                    `SELECT payment_id, allocated_amount::numeric AS allocated_amount, customer_name, lizto_transaction_id, created_by
                      FROM payment_allocations
                      WHERE payment_id = ANY($1::int[])`,
                     [bankIds]
@@ -1047,7 +1047,7 @@ router.post('/reconcile-bancolombia', async (req, res) => {
                         let lIdx = txId
                             ? liztoMovements.findIndex((m, idx) =>
                                 !usedLiztoIdx.has(idx) &&
-                                (String(m.id || '') === txId || String(m.document || '').includes(txId))
+                                (String(m.transaction_id || '') === txId || String(m.id || '') === txId || String(m.document || '').includes(txId))
                             )
                             : -1;
                         if (lIdx === -1) {
@@ -1063,18 +1063,22 @@ router.post('/reconcile-bancolombia', async (req, res) => {
 
                     if (matchedForBank.length > 0) {
                         const totalAllocMatched = matchedForBank.reduce((s, x) => s + Number(x.lMov.amount || 0), 0);
-                        if (Math.abs(totalAllocMatched - Number(bRow.amount || 0)) < 0.01) {
+                        const hasManual = matchedForBank.some((x) => x.alloc.created_by === 'manual_reconcile');
+                        if (hasManual || Math.abs(totalAllocMatched - Number(bRow.amount || 0)) < 0.01) {
                             usedBankIds.add(bRow.id);
                         }
+                        const bAmt = Number(bRow.amount || 0);
                         for (const item of matchedForBank) {
+                            const isManual = item.alloc.created_by === 'manual_reconcile';
+                            const lAmt = Number(item.lMov.amount || 0);
                             matched.push({
-                                match_type: 'exact',
-                                diff: 0,
+                                match_type: isManual ? 'manual' : 'exact',
+                                diff: isManual ? Number((bAmt - lAmt).toFixed(2)) : 0,
                                 lizto: item.lMov,
                                 bank: {
                                     id: bRow.id,
-                                    amount: Number(bRow.amount || 0),
-                                    payer_name: `${bRow.payer_name || ''}${item.alloc.customer_name ? ` → ${item.alloc.customer_name}` : ''}`,
+                                    amount: bAmt,
+                                    payer_name: `${bRow.payer_name || ''}${item.alloc.customer_name && !isManual ? ` → ${item.alloc.customer_name}` : ''}`,
                                     reference: bRow.reference || '',
                                     dt: bRow.dt,
                                     status: bRow.status
