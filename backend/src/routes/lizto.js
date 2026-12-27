@@ -1086,6 +1086,32 @@ router.post('/reconcile-bancolombia', async (req, res) => {
             }
         } catch (_) {}
 
+        const normalizeNameTokens = (str) => {
+            if (!str) return [];
+            const stop = new Set(['de', 'la', 'el', 'del', 'los', 'las', 'y']);
+            return String(str)
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .replace(/[^a-z0-9\s]/g, ' ')
+                .split(/\s+/)
+                .filter((w) => w.length >= 2 && !stop.has(w));
+        };
+
+        const computeNameSimilarity = (a, b) => {
+            const ta = normalizeNameTokens(a);
+            const tb = normalizeNameTokens(b);
+            if (ta.length === 0 || tb.length === 0) return 0;
+            const setB = new Set(tb);
+            let matches = 0;
+            for (const w of ta) {
+                if (setB.has(w) || tb.some((wb) => wb.includes(w) || w.includes(wb))) {
+                    matches += 1;
+                }
+            }
+            return matches / Math.min(ta.length, tb.length);
+        };
+
         const runPass = (maxDiff, matchType) => {
             liztoMovements.forEach((lMov, lIdx) => {
                 if (usedLiztoIdx.has(lIdx)) return;
@@ -1102,7 +1128,8 @@ router.post('/reconcile-bancolombia', async (req, res) => {
                     if (maxDiff === 0 ? diff >= 0.01 : diff > maxDiff) continue;
 
                     const timeDiff = (lMs && bRow.dt) ? Math.abs(new Date(bRow.dt).getTime() - lMs) : 0;
-                    const score = diff * 1000000 + timeDiff;
+                    const nameScore = lMov.customer_name ? computeNameSimilarity(lMov.customer_name, bRow.payer_name) : 0;
+                    const score = diff * 1000000 + timeDiff - nameScore * 3600000;
                     if (score < bestScore) {
                         bestScore = score;
                         bestBank = bRow;
@@ -1166,32 +1193,6 @@ router.post('/reconcile-bancolombia', async (req, res) => {
                 dt: b.dt,
                 status: b.status
             }));
-
-        const normalizeNameTokens = (str) => {
-            if (!str) return [];
-            const stop = new Set(['de', 'la', 'el', 'del', 'los', 'las', 'y']);
-            return String(str)
-                .normalize('NFD')
-                .replace(/[\u0300-\u036f]/g, '')
-                .toLowerCase()
-                .replace(/[^a-z0-9\s]/g, ' ')
-                .split(/\s+/)
-                .filter((w) => w.length >= 2 && !stop.has(w));
-        };
-
-        const computeNameSimilarity = (a, b) => {
-            const ta = normalizeNameTokens(a);
-            const tb = normalizeNameTokens(b);
-            if (ta.length === 0 || tb.length === 0) return 0;
-            const setB = new Set(tb);
-            let matches = 0;
-            for (const w of ta) {
-                if (setB.has(w) || tb.some((wb) => wb.includes(w) || w.includes(wb))) {
-                    matches += 1;
-                }
-            }
-            return matches / Math.min(ta.length, tb.length);
-        };
 
         const rawUnmatchedLizto = liztoMovements.filter((_, idx) => !usedLiztoIdx.has(idx));
         const unmatchedLizto = rawUnmatchedLizto.map((lMov) => {
@@ -1273,6 +1274,65 @@ router.post('/reconcile-bancolombia', async (req, res) => {
         });
     } catch (err) {
         return handleAxiosError(res, err, 'Error ejecutando conciliación con Lizto');
+    }
+});
+
+// POST /api/lizto/reconcile-bancolombia/manual
+router.post('/reconcile-bancolombia/manual', async (req, res) => {
+    try {
+        const bankId = Number(req.body?.bank_id);
+        const liztoDoc = String(req.body?.lizto_document || '').trim().slice(0, 120);
+        const liztoTxId = String(req.body?.lizto_transaction_id || req.body?.lizto_id || '').trim().slice(0, 120);
+        const liztoAmount = Number(req.body?.lizto_amount || 0);
+        const customerName = String(req.body?.customer_name || '').trim().slice(0, 255);
+
+        if (!bankId) {
+            return res.status(400).json({ error: 'bank_id es requerido' });
+        }
+
+        await pool.query('ALTER TABLE payments ADD COLUMN IF NOT EXISTS reconciled_at TIMESTAMPTZ');
+        await pool.query('ALTER TABLE payments ADD COLUMN IF NOT EXISTS reconciled_lizto_doc VARCHAR(120)');
+        await pool.query(
+            `UPDATE payments
+             SET reconciled_at = COALESCE(reconciled_at, NOW()),
+                 reconciled_lizto_doc = COALESCE(reconciled_lizto_doc, $1)
+             WHERE id = $2`,
+            [liztoDoc || liztoTxId || 'manual', bankId]
+        );
+
+        if (liztoAmount > 0 && liztoTxId) {
+            try {
+                await pool.query(`
+                    CREATE TABLE IF NOT EXISTS payment_allocations (
+                        id SERIAL PRIMARY KEY,
+                        payment_id INTEGER NOT NULL REFERENCES payments(id) ON DELETE CASCADE,
+                        allocated_amount NUMERIC NOT NULL,
+                        customer_name VARCHAR(255),
+                        customer_phone VARCHAR(64),
+                        lizto_transaction_id VARCHAR(120),
+                        created_by VARCHAR(120),
+                        created_at TIMESTAMPTZ DEFAULT NOW()
+                    )
+                `);
+                const existing = await pool.query(
+                    `SELECT id FROM payment_allocations WHERE payment_id = $1 AND lizto_transaction_id = $2 LIMIT 1`,
+                    [bankId, liztoTxId]
+                );
+                if (existing.rows.length === 0) {
+                    await pool.query(
+                        `INSERT INTO payment_allocations (payment_id, allocated_amount, customer_name, lizto_transaction_id, created_by)
+                         VALUES ($1, $2, $3, $4, 'manual_reconcile')`,
+                        [bankId, liztoAmount, customerName || null, liztoTxId]
+                    );
+                }
+            } catch (allocErr) {
+                console.warn('⚠️ No se pudo guardar en payment_allocations:', allocErr.message);
+            }
+        }
+
+        return res.json({ ok: true, bank_id: bankId, lizto_document: liztoDoc });
+    } catch (err) {
+        return res.status(500).json({ error: err.message || 'Error al conciliar manualmente' });
     }
 });
 

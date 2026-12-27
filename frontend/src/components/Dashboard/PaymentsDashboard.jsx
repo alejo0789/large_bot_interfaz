@@ -51,6 +51,8 @@ const PaymentsDashboard = ({ isMobile }) => {
     const [reconcileError, setReconcileError] = useState('');
     const [showReconcileModal, setShowReconcileModal] = useState(false);
     const [reconcileTab, setReconcileTab] = useState('unmatched_lizto');
+    const [reconcileSearch, setReconcileSearch] = useState('');
+    const [manualMatching, setManualMatching] = useState(false);
     const [emailStatus, setEmailStatus] = useState(null);
     const [emailSyncing, setEmailSyncing] = useState(false);
     const [emailNotice, setEmailNotice] = useState('');
@@ -366,6 +368,7 @@ const PaymentsDashboard = ({ isMobile }) => {
         if (!dates.start || !dates.end || !liztoLocationId) return;
         setReconciling(true);
         setReconcileError('');
+        setReconcileSearch('');
         setShowReconcileModal(true);
         try {
             const res = await apiFetch('/api/lizto/reconcile-bancolombia', {
@@ -393,6 +396,74 @@ const PaymentsDashboard = ({ isMobile }) => {
             setReconcileError(err.message || 'Error al conciliar');
         } finally {
             setReconciling(false);
+        }
+    };
+
+    const handleManualReconcile = async (liztoMov, bankItem) => {
+        if (!liztoMov || !bankItem || manualMatching) return;
+        setManualMatching(true);
+        setReconcileError('');
+        try {
+            const res = await apiFetch('/api/lizto/reconcile-bancolombia/manual', {
+                method: 'POST',
+                body: JSON.stringify({
+                    bank_id: bankItem.id,
+                    lizto_id: liztoMov.id,
+                    lizto_transaction_id: liztoMov.transaction_id || liztoMov.id,
+                    lizto_document: liztoMov.document,
+                    lizto_amount: liztoMov.amount,
+                    customer_name: liztoMov.customer_name || ''
+                })
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(json?.error || 'No se pudo conciliar manualmente');
+            }
+
+            setReconcileData((prev) => {
+                if (!prev) return prev;
+                const lAmt = Number(liztoMov.amount || 0);
+                const bAmt = Number(bankItem.amount || 0);
+                const nextUnmatchedLizto = prev.unmatched_lizto.filter(
+                    (x) => !(String(x.id) === String(liztoMov.id) && String(x.document) === String(liztoMov.document) && Number(x.amount) === lAmt)
+                );
+                const nextUnmatchedBank = prev.unmatched_bank.filter(
+                    (b) => Number(b.id) !== Number(bankItem.id)
+                );
+                const nextMatched = [
+                    ...prev.matched,
+                    {
+                        match_type: 'manual',
+                        diff: Number((bAmt - lAmt).toFixed(2)),
+                        lizto: liztoMov,
+                        bank: {
+                            id: bankItem.id,
+                            amount: bAmt,
+                            payer_name: bankItem.payer_name || '',
+                            reference: bankItem.reference || '',
+                            dt: bankItem.dt,
+                            status: bankItem.status
+                        }
+                    }
+                ];
+                return {
+                    ...prev,
+                    summary: {
+                        ...prev.summary,
+                        unmatched_lizto_count: nextUnmatchedLizto.length,
+                        unmatched_lizto_total: nextUnmatchedLizto.reduce((s, x) => s + Number(x.amount || 0), 0),
+                        unmatched_bank_count: nextUnmatchedBank.length,
+                        unmatched_bank_total: nextUnmatchedBank.reduce((s, x) => s + Number(x.amount || 0), 0)
+                    },
+                    matched: nextMatched,
+                    unmatched_lizto: nextUnmatchedLizto,
+                    unmatched_bank: nextUnmatchedBank
+                };
+            });
+        } catch (err) {
+            setReconcileError(err.message || 'Error al conciliar manualmente');
+        } finally {
+            setManualMatching(false);
         }
     };
 
@@ -1174,38 +1245,71 @@ const PaymentsDashboard = ({ isMobile }) => {
                                         </div>
                                     </div>
 
-                                    <div style={{ display: 'flex', gap: '8px', marginBottom: '14px', flexWrap: 'wrap' }}>
-                                        {[
-                                            { id: 'unmatched_lizto', label: `En Lizto sin Banco (${reconcileData.unmatched_lizto.length})` },
-                                            { id: 'unmatched_bank', label: `En Banco sin Lizto (${reconcileData.unmatched_bank.length})` },
-                                            { id: 'matched', label: `Conciliados (${reconcileData.matched.length})` }
-                                        ].map((t) => (
-                                            <button
-                                                key={t.id}
-                                                type="button"
-                                                onClick={() => setReconcileTab(t.id)}
-                                                style={{
-                                                    padding: '6px 12px',
-                                                    borderRadius: '8px',
-                                                    border: '1px solid',
-                                                    borderColor: reconcileTab === t.id ? '#0f766e' : '#cbd5e1',
-                                                    backgroundColor: reconcileTab === t.id ? '#0f766e' : 'white',
-                                                    color: reconcileTab === t.id ? 'white' : '#334155',
-                                                    fontSize: '0.8rem',
-                                                    fontWeight: 700,
-                                                    cursor: 'pointer'
-                                                }}
-                                            >
-                                                {t.label}
-                                            </button>
-                                        ))}
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '14px', flexWrap: 'wrap' }}>
+                                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                            {[
+                                                { id: 'unmatched_lizto', label: `En Lizto sin Banco (${reconcileData.unmatched_lizto.length})` },
+                                                { id: 'unmatched_bank', label: `En Banco sin Lizto (${reconcileData.unmatched_bank.length})` },
+                                                { id: 'matched', label: `Conciliados (${reconcileData.matched.length})` }
+                                            ].map((t) => (
+                                                <button
+                                                    key={t.id}
+                                                    type="button"
+                                                    onClick={() => setReconcileTab(t.id)}
+                                                    style={{
+                                                        padding: '6px 12px',
+                                                        borderRadius: '8px',
+                                                        border: '1px solid',
+                                                        borderColor: reconcileTab === t.id ? '#0f766e' : '#cbd5e1',
+                                                        backgroundColor: reconcileTab === t.id ? '#0f766e' : 'white',
+                                                        color: reconcileTab === t.id ? 'white' : '#334155',
+                                                        fontSize: '0.8rem',
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer'
+                                                    }}
+                                                >
+                                                    {t.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                        <input
+                                            type="text"
+                                            value={reconcileSearch}
+                                            onChange={(e) => setReconcileSearch(e.target.value)}
+                                            placeholder="Buscar por nombre, documento o valor..."
+                                            style={{
+                                                padding: '6px 10px',
+                                                borderRadius: '8px',
+                                                border: '1px solid #cbd5e1',
+                                                fontSize: '0.8rem',
+                                                minWidth: '240px',
+                                                outline: 'none'
+                                            }}
+                                        />
                                     </div>
 
+                                    {(() => {
+                                        const q = normalizeText(reconcileSearch);
+                                        const matchesQuery = (...fields) => !q || fields.some((f) => normalizeText(f).includes(q));
+                                        const filteredUnmatchedLizto = reconcileData.unmatched_lizto.filter((m) =>
+                                            matchesQuery(m.customer_name, m.document, m.amount, m.date)
+                                        );
+                                        const filteredUnmatchedBank = reconcileData.unmatched_bank.filter((b) =>
+                                            matchesQuery(b.payer_name, b.reference, b.amount)
+                                        );
+                                        const filteredMatched = reconcileData.matched.filter((m) =>
+                                            matchesQuery(m.lizto?.customer_name, m.lizto?.document, m.bank?.payer_name, m.bank?.reference, m.lizto?.amount, m.bank?.amount)
+                                        );
+
+                                        return (
+                                            <>
                                     {reconcileTab === 'unmatched_lizto' && (
-                                        reconcileData.unmatched_lizto.length === 0 ? (
+                                        filteredUnmatchedLizto.length === 0 ? (
                                             <div style={{ padding: '24px', textAlign: 'center', color: '#15803d', fontWeight: 600 }}>
                                                 <CheckCircle2 size={24} style={{ margin: '0 auto 6px', display: 'block' }} />
-                                                Todos los movimientos de Lizto tienen soporte en Bancolombia.
+                                                {reconcileData.unmatched_lizto.length === 0
+                                                    ? 'Todos los movimientos de Lizto tienen soporte en Bancolombia.'
+                                                    : 'Sin resultados para esa búsqueda.'}
                                             </div>
                                         ) : (
                                             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.83rem' }}>
@@ -1213,31 +1317,26 @@ const PaymentsDashboard = ({ isMobile }) => {
                                                     <tr style={{ backgroundColor: '#f8fafc', textAlign: 'left', borderBottom: '1px solid #e2e8f0' }}>
                                                         <th style={{ padding: '8px' }}>Fecha</th>
                                                         <th style={{ padding: '8px' }}>Documento</th>
-                                                        <th style={{ padding: '8px' }}>Cód. Verif.</th>
+                                                        <th style={{ padding: '8px' }}>Cliente</th>
                                                         <th style={{ padding: '8px', textAlign: 'right' }}>Valor</th>
                                                         <th style={{ padding: '8px' }}>Posible coincidencia (Banco)</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
-                                                    {reconcileData.unmatched_lizto.map((m, i) => (
-                                                        <tr key={`${m.id}-${i}`} style={{ borderBottom: '1px solid #f1f5f9', verticalAlign: 'top' }}>
+                                                    {filteredUnmatchedLizto.map((m, i) => {
+                                                        const rowKey = `${m.id}-${m.document}-${i}`;
+                                                        return (
+                                                        <tr key={rowKey} style={{ borderBottom: '1px solid #f1f5f9', verticalAlign: 'top' }}>
                                                             <td style={{ padding: '8px', color: '#475569' }}>{m.date}</td>
-                                                            <td style={{ padding: '8px', fontWeight: 600, color: '#0f172a' }}>
-                                                                {m.document}
-                                                                {m.customer_name && (
-                                                                    <div style={{ fontSize: '0.75rem', fontWeight: 400, color: '#64748b' }}>
-                                                                        {m.customer_name}
-                                                                    </div>
-                                                                )}
-                                                            </td>
-                                                            <td style={{ padding: '8px', color: '#64748b' }}>{m.verification_code || '—'}</td>
+                                                            <td style={{ padding: '8px', fontWeight: 600, color: '#0f172a' }}>{m.document}</td>
+                                                            <td style={{ padding: '8px', fontWeight: 600, color: '#334155' }}>{m.customer_name || '—'}</td>
                                                             <td style={{ padding: '8px', textAlign: 'right', fontWeight: 700, color: '#dc2626' }}>
                                                                 ${Number(m.amount || 0).toLocaleString('es-CO')}
                                                             </td>
                                                             <td style={{ padding: '8px', fontSize: '0.78rem' }}>
-                                                                {Array.isArray(m.suggestions) && m.suggestions.length > 0 ? (
-                                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                                                        {m.suggestions.map((s) => (
+                                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                                                    {Array.isArray(m.suggestions) && m.suggestions.length > 0 ? (
+                                                                        m.suggestions.map((s) => (
                                                                             <div
                                                                                 key={s.bank_id}
                                                                                 style={{
@@ -1247,12 +1346,37 @@ const PaymentsDashboard = ({ isMobile }) => {
                                                                                     border: '1px solid #fde68a'
                                                                                 }}
                                                                             >
-                                                                                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontWeight: 600, color: '#0f172a' }}>
+                                                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontWeight: 600, color: '#0f172a' }}>
                                                                                     <span>{s.payer_name || 'Sin pagador'}</span>
-                                                                                    <span style={{ color: '#b45309' }}>
-                                                                                        ${Number(s.amount || 0).toLocaleString('es-CO')}
-                                                                                        {s.diff !== 0 && ` (${s.diff > 0 ? '+' : ''}$${Number(s.diff).toLocaleString('es-CO')})`}
-                                                                                    </span>
+                                                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                                                        <span style={{ color: '#b45309' }}>
+                                                                                            ${Number(s.amount || 0).toLocaleString('es-CO')}
+                                                                                            {s.diff !== 0 && ` (${s.diff > 0 ? '+' : ''}$${Number(s.diff).toLocaleString('es-CO')})`}
+                                                                                        </span>
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            disabled={manualMatching}
+                                                                                            onClick={() => handleManualReconcile(m, {
+                                                                                                id: s.bank_id,
+                                                                                                amount: s.amount,
+                                                                                                payer_name: s.payer_name,
+                                                                                                reference: s.reference,
+                                                                                                dt: s.dt
+                                                                                            })}
+                                                                                            style={{
+                                                                                                padding: '2px 8px',
+                                                                                                borderRadius: '5px',
+                                                                                                border: 'none',
+                                                                                                backgroundColor: '#0f766e',
+                                                                                                color: 'white',
+                                                                                                fontSize: '0.72rem',
+                                                                                                fontWeight: 700,
+                                                                                                cursor: manualMatching ? 'not-allowed' : 'pointer'
+                                                                                            }}
+                                                                                        >
+                                                                                            Conciliar
+                                                                                        </button>
+                                                                                    </div>
                                                                                 </div>
                                                                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '2px', color: '#64748b', fontSize: '0.73rem' }}>
                                                                                     <span>
@@ -1275,24 +1399,27 @@ const PaymentsDashboard = ({ isMobile }) => {
                                                                                     ))}
                                                                                 </div>
                                                                             </div>
-                                                                        ))}
-                                                                    </div>
-                                                                ) : (
-                                                                    <span style={{ color: '#94a3b8' }}>Sin coincidencias cercanas</span>
-                                                                )}
+                                                                        ))
+                                                                    ) : (
+                                                                        <span style={{ color: '#94a3b8' }}>Sin coincidencias cercanas</span>
+                                                                    )}
+                                                                </div>
                                                             </td>
                                                         </tr>
-                                                    ))}
+                                                        );
+                                                    })}
                                                 </tbody>
                                             </table>
                                         )
                                     )}
 
                                     {reconcileTab === 'unmatched_bank' && (
-                                        reconcileData.unmatched_bank.length === 0 ? (
+                                        filteredUnmatchedBank.length === 0 ? (
                                             <div style={{ padding: '24px', textAlign: 'center', color: '#15803d', fontWeight: 600 }}>
                                                 <CheckCircle2 size={24} style={{ margin: '0 auto 6px', display: 'block' }} />
-                                                Todos los ingresos de Bancolombia están registrados en Lizto.
+                                                {reconcileData.unmatched_bank.length === 0
+                                                    ? 'Todos los ingresos de Bancolombia están registrados en Lizto.'
+                                                    : 'Sin resultados para esa búsqueda.'}
                                             </div>
                                         ) : (
                                             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.83rem' }}>
@@ -1305,7 +1432,7 @@ const PaymentsDashboard = ({ isMobile }) => {
                                                     </tr>
                                                 </thead>
                                                 <tbody>
-                                                    {reconcileData.unmatched_bank.map((b) => (
+                                                    {filteredUnmatchedBank.map((b) => (
                                                         <tr key={b.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                                                             <td style={{ padding: '8px', color: '#475569' }}>
                                                                 {b.dt ? new Date(b.dt).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '—'}
@@ -1334,7 +1461,7 @@ const PaymentsDashboard = ({ isMobile }) => {
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                {reconcileData.matched.map((m, i) => (
+                                                {filteredMatched.map((m, i) => (
                                                     <tr key={`${m.lizto.id}-${m.bank.id}-${i}`} style={{ borderBottom: '1px solid #f1f5f9' }}>
                                                         <td style={{ padding: '8px', fontWeight: 600 }}>
                                                             {m.lizto.document} <span style={{ color: '#64748b', fontWeight: 400 }}>({m.lizto.date?.slice(11, 16)})</span>
@@ -1350,6 +1477,10 @@ const PaymentsDashboard = ({ isMobile }) => {
                                                         <td style={{ padding: '8px', textAlign: 'center' }}>
                                                             {m.match_type === 'exact' ? (
                                                                 <span style={{ padding: '2px 7px', borderRadius: '999px', backgroundColor: '#dcfce7', color: '#166534', fontSize: '0.72rem', fontWeight: 700 }}>Exacto</span>
+                                                            ) : m.match_type === 'manual' ? (
+                                                                <span style={{ padding: '2px 7px', borderRadius: '999px', backgroundColor: '#dbeafe', color: '#1d4ed8', fontSize: '0.72rem', fontWeight: 700 }}>
+                                                                    Manual{m.diff !== 0 ? ` (${m.diff > 0 ? `+${m.diff}` : m.diff})` : ''}
+                                                                </span>
                                                             ) : (
                                                                 <span style={{ padding: '2px 7px', borderRadius: '999px', backgroundColor: '#fef3c7', color: '#92400e', fontSize: '0.72rem', fontWeight: 700 }}>
                                                                     Redondeo ({m.diff > 0 ? `+${m.diff}` : m.diff})
@@ -1361,6 +1492,9 @@ const PaymentsDashboard = ({ isMobile }) => {
                                             </tbody>
                                         </table>
                                     )}
+                                            </>
+                                        );
+                                    })()}
                                 </>
                             ) : null}
                         </div>

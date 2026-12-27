@@ -102,8 +102,13 @@ const HOUR_HEIGHT = 44; // px per hour
 const GRID_HOURS = Array.from({ length: GRID_END_HOUR - GRID_START_HOUR }, (_, i) => GRID_START_HOUR + i);
 
 export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTime, selectedDuration, onPickSlot }) => {
+    const [pendingSlot, setPendingSlot] = useState(null);
+    useEffect(() => { setPendingSlot(null); }, [date]);
+
     const totalHeight = GRID_HOURS.length * HOUR_HEIGHT;
-    const reqStartMin = selectedTime ? timeToMinutes(selectedTime) : -1;
+    const activeStaffId = pendingSlot ? pendingSlot.staffId : selectedStaffId;
+    const activeTime = pendingSlot ? pendingSlot.time : selectedTime;
+    const reqStartMin = activeTime ? timeToMinutes(activeTime) : -1;
     const reqEndMin = reqStartMin >= 0 ? reqStartMin + Math.max(15, selectedDuration || 60) : -1;
 
     return (
@@ -116,7 +121,7 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
             background: '#ffffff',
             overflow: 'hidden',
             height: '100%',
-            maxHeight: '76vh'
+            maxHeight: '72vh'
         }}>
             <div style={{
                 padding: '10px 12px',
@@ -192,7 +197,7 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
 
                     {/* Specialist columns */}
                     {specialists.map((esp) => {
-                        const isSelectedCol = String(esp.id) === String(selectedStaffId);
+                        const isSelectedCol = String(esp.id) === String(activeStaffId);
                         const firstName = String(esp.full_name || '').split(' ')[0];
                         return (
                             <div
@@ -244,8 +249,8 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
                                         return (
                                             <div
                                                 key={h}
-                                                title={`Elegir ${esp.full_name} a las ${slotTime}`}
-                                                onClick={() => onPickSlot(esp.id, slotTime)}
+                                                title={`Preseleccionar ${esp.full_name} a las ${slotTime}`}
+                                                onClick={() => setPendingSlot({ staffId: esp.id, staffName: esp.full_name, time: slotTime })}
                                                 style={{
                                                     height: HOUR_HEIGHT,
                                                     borderBottom: '1px solid #f1f5f9',
@@ -267,8 +272,8 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
                                                 right: 2,
                                                 top: ((reqStartMin - GRID_START_HOUR * 60) / 60) * HOUR_HEIGHT,
                                                 height: Math.max(16, ((Math.min(reqEndMin, GRID_END_HOUR * 60) - reqStartMin) / 60) * HOUR_HEIGHT),
-                                                background: 'rgba(124, 58, 237, 0.2)',
-                                                border: '2px solid #7c3aed',
+                                                background: pendingSlot ? 'rgba(124, 58, 237, 0.28)' : 'rgba(124, 58, 237, 0.2)',
+                                                border: pendingSlot ? '2px dashed #7c3aed' : '2px solid #7c3aed',
                                                 borderRadius: 6,
                                                 pointerEvents: 'none',
                                                 zIndex: 2,
@@ -279,7 +284,7 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
                                                 overflow: 'hidden'
                                             }}
                                         >
-                                            Tu cita ({selectedTime})
+                                            {pendingSlot ? `Confirmar (${activeTime})` : `Tu cita (${activeTime})`}
                                         </div>
                                     )}
 
@@ -326,6 +331,87 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
                     })}
                 </div>
             </div>
+
+            {pendingSlot && (
+                <div style={{
+                    padding: '8px 12px',
+                    borderTop: '1px solid #ddd6fe',
+                    background: '#f5f3ff',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                    flexShrink: 0
+                }}>
+                    <div style={{ fontSize: '12px', color: '#4c1d95' }}>
+                        <strong>{pendingSlot.staffName}</strong> · <strong>{pendingSlot.time}</strong>
+                        {selectedTime && pendingSlot.time !== selectedTime && (
+                            <span style={{ color: '#6d28d9', marginLeft: 6 }}>
+                                (hora actual: {selectedTime})
+                            </span>
+                        )}
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                onPickSlot(pendingSlot.staffId, pendingSlot.time);
+                                setPendingSlot(null);
+                            }}
+                            style={{
+                                padding: '4px 10px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                background: '#6d28d9',
+                                color: 'white',
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer'
+                            }}
+                        >
+                            Confirmar {pendingSlot.time}
+                        </button>
+                        {selectedTime && pendingSlot.time !== selectedTime && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    onPickSlot(pendingSlot.staffId, selectedTime);
+                                    setPendingSlot(null);
+                                }}
+                                style={{
+                                    padding: '4px 10px',
+                                    borderRadius: '6px',
+                                    border: '1px solid #8b5cf6',
+                                    background: 'white',
+                                    color: '#5b21b6',
+                                    fontSize: '11.5px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                Solo especialista ({selectedTime})
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            onClick={() => setPendingSlot(null)}
+                            style={{
+                                padding: '4px 8px',
+                                borderRadius: '6px',
+                                border: '1px solid #cbd5e1',
+                                background: 'white',
+                                color: '#475569',
+                                fontSize: '11.5px',
+                                fontWeight: 600,
+                                cursor: 'pointer'
+                            }}
+                        >
+                            Cancelar
+                        </button>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };
@@ -1030,6 +1116,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
             }}
         >
             <motion.div
+                key={showCalendarPanel ? 'expanded' : 'compact'}
                 className="modal-content"
                 drag
                 dragControls={dragControls}
@@ -1048,7 +1135,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                     pointerEvents: 'auto',
                     maxWidth: showCalendarPanel ? '1140px' : '540px',
                     padding: '20px',
-                    maxHeight: '92vh',
+                    maxHeight: '88vh',
                     overflowY: 'auto',
                     boxShadow: '0px 22px 50px rgba(15,23,42,0.28)',
                     transition: 'max-width 0.2s ease'
