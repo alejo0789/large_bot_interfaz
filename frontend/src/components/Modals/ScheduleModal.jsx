@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { X, Calendar, Search, Loader2, CheckCircle2, AlertCircle, UserPlus, UserCheck, Shuffle } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { X, Calendar, Search, Loader2, CheckCircle2, AlertCircle, UserPlus, UserCheck, Shuffle, RotateCcw } from 'lucide-react';
+import { motion, useDragControls } from 'framer-motion';
 import apiFetch from '../../utils/api';
 
 // Helper functions for parsing natural text into standard API formats
@@ -384,8 +384,101 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
     const [infoMsg, setInfoMsg] = useState('');
     const [stepResults, setStepResults] = useState(null);
     const [bookingSuccess, setBookingSuccess] = useState(false);
+    const [restoredDraft, setRestoredDraft] = useState(false);
     const wasOpenRef = React.useRef(false);
     const lastSearchedCedulaRef = React.useRef('');
+    const draftsRef = React.useRef({});
+    const activeDraftKeyRef = React.useRef('');
+    const dragControls = useDragControls();
+
+    const findDefaultGarantiaDatasheetId = useCallback((items) => {
+        if (!Array.isArray(items) || items.length === 0) return '';
+        const norm = (s) => String(s || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase();
+        const exact = items.find((d) => {
+            const t = norm(d.title);
+            return t.includes('consentimiento') && t.includes('garantia');
+        });
+        const fallback = exact || items.find((d) => norm(d.title).includes('garantia'));
+        return fallback ? String(fallback.id) : '';
+    }, []);
+
+    const buildInitialForm = useCallback((data) => {
+        let extractedName = data?.contactName || '';
+        let cedula = '';
+        let telefono = '';
+        let correo = '';
+        let fechaText = '';
+        let horaText = '';
+
+        if (data?.messageText) {
+            const messageText = String(data.messageText)
+                .replace(/\*+/g, '')
+                .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+            const extractValue = (pattern) => {
+                const match = messageText.match(pattern);
+                return match ? match[1].trim() : '';
+            };
+
+            const parsedNombre = extractValue(/Nombre(?:\s+Completo)?:\s*(.+)/i);
+            const parsedCedula = extractValue(/C[eé]dula:\s*(.+)/i);
+            const parsedTelefono = extractValue(/Tel[eé]fono:\s*(.+)/i);
+            const parsedCorreo = extractValue(/Correo:\s*(.+)/i);
+            const parsedFecha = extractValue(/Fecha(?:\s+de\s+tu\s+cita)?:\s*(.+)/i);
+            const parsedHora = extractValue(/Hora(?:\s+de\s+tu\s+cita)?:\s*(.+)/i);
+
+            const lines = messageText.split('\n').map((l) => l.trim()).filter(Boolean);
+            const unlabeledLines = lines.filter(
+                (l) => !/^(Nombre(?:\s+Completo)?|C[eé]dula|Tel[eé]fono|Correo|Fecha(?:\s+de\s+tu\s+cita)?|Hora(?:\s+de\s+tu\s+cita)?):/i.test(l)
+            );
+            const monthsFilter = Object.keys(monthMap);
+            const isDateLine = (l) => monthsFilter.some((m) => l.toLowerCase().includes(m)) || /\d{1,2}[/-]\d{1,2}[/-]\d{2,4}/.test(l);
+            const isTimeLine = (l) => /\b(am|pm)\b/i.test(l) || /^\d{1,2}:\d{2}/.test(l);
+
+            const nameCandidate = unlabeledLines.find(
+                (l) => !l.includes('@') && l.replace(/\D/g, '').length < 6 && !isDateLine(l) && !isTimeLine(l)
+            );
+            const digitLines = unlabeledLines.filter((l) => l.replace(/\D/g, '').length >= 7);
+            const dateLine = unlabeledLines.find((l) => isDateLine(l));
+            const timeLine = unlabeledLines.find((l) => isTimeLine(l) && l !== dateLine);
+            const emailLine = unlabeledLines.find((l) => l.includes('@'));
+
+            if (parsedNombre) {
+                extractedName = parsedNombre;
+            } else if (nameCandidate) {
+                extractedName = nameCandidate.slice(0, 80);
+            }
+
+            cedula = parsedCedula || (digitLines.length >= 2 ? digitLines[0].replace(/\D/g, '').trim() : '');
+            telefono = parsedTelefono || (
+                digitLines.length >= 2
+                    ? digitLines[1].replace(/\D/g, '').trim()
+                    : (digitLines.length === 1 ? digitLines[0].replace(/\D/g, '').trim() : '')
+            );
+            correo = parsedCorreo || emailLine || '';
+            fechaText = parsedFecha || dateLine || '';
+            horaText = parsedHora || timeLine || '';
+        }
+
+        return {
+            nombre: extractedName,
+            cedula,
+            telefono: telefono || String(data?.contactPhone || '').replace(/^57(?=\d{10}$)/, ''),
+            correo,
+            service_id: '',
+            abono: 'si',
+            valor: '20000',
+            pay_method_id: '',
+            voucher_category_id: '',
+            fecha: data?.presetFecha || parseDateText(fechaText),
+            hora: data?.presetHora || parseTimeText(horaText),
+            referencia: '',
+            especialista_id: data?.presetEspecialistaId ? String(data.presetEspecialistaId) : '',
+            ignore_schedule: false
+        };
+    }, []);
 
     const searchCustomerInLizto = useCallback(async (query, locId) => {
         const q = String(query || '').trim();
@@ -491,6 +584,19 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         }
     }, []);
 
+    // Persist draft per conversation while modal is open and not yet submitted
+    useEffect(() => {
+        if (!isOpen || bookingSuccess || !activeDraftKeyRef.current) return;
+        draftsRef.current[activeDraftKeyRef.current] = {
+            formData,
+            locationId,
+            selectedDatasheetId,
+            selectedBankPayment,
+            matchedCustomer,
+            especialistas
+        };
+    }, [isOpen, bookingSuccess, formData, locationId, selectedDatasheetId, selectedBankPayment, matchedCustomer, especialistas]);
+
     // Populate parsed fields & load Lizto status only when modal transitions closed -> open
     useEffect(() => {
         if (!isOpen) {
@@ -500,95 +606,38 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
         if (wasOpenRef.current || !initialData) return;
         wasOpenRef.current = true;
 
-        let extractedName = initialData.contactName || '';
-        let cedula = '';
-        let telefono = '';
-        let correo = '';
-        let fechaText = '';
-        let horaText = '';
+        const draftKey = String(initialData.conversationId || initialData.contactPhone || 'default');
+        activeDraftKeyRef.current = draftKey;
+        const savedDraft = draftsRef.current[draftKey];
+        const parsedForm = buildInitialForm(initialData);
 
-        if (initialData.messageText) {
-            const messageText = String(initialData.messageText)
-                .replace(/\*+/g, '')
-                .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
-            const extractValue = (pattern) => {
-                const match = messageText.match(pattern);
-                return match ? match[1].trim() : '';
-            };
-
-            const parsedNombre = extractValue(/Nombre(?:\s+Completo)?:\s*(.+)/i);
-            const parsedCedula = extractValue(/C[eé]dula:\s*(.+)/i);
-            const parsedTelefono = extractValue(/Tel[eé]fono:\s*(.+)/i);
-            const parsedCorreo = extractValue(/Correo:\s*(.+)/i);
-            const parsedFecha = extractValue(/Fecha(?:\s+de\s+tu\s+cita)?:\s*(.+)/i);
-            const parsedHora = extractValue(/Hora(?:\s+de\s+tu\s+cita)?:\s*(.+)/i);
-
-            const lines = messageText.split('\n').map((l) => l.trim()).filter(Boolean);
-            const unlabeledLines = lines.filter(
-                (l) => !/^(Nombre(?:\s+Completo)?|C[eé]dula|Tel[eé]fono|Correo|Fecha(?:\s+de\s+tu\s+cita)?|Hora(?:\s+de\s+tu\s+cita)?):/i.test(l)
-            );
-            const monthsFilter = Object.keys(monthMap);
-            const isDateLine = (l) => monthsFilter.some((m) => l.toLowerCase().includes(m)) || /\d{1,2}[/-]\d{1,2}[/-]\d{2,4}/.test(l);
-            const isTimeLine = (l) => /\b(am|pm)\b/i.test(l) || /^\d{1,2}:\d{2}/.test(l);
-
-            const nameCandidate = unlabeledLines.find(
-                (l) => !l.includes('@') && l.replace(/\D/g, '').length < 6 && !isDateLine(l) && !isTimeLine(l)
-            );
-            const digitLines = unlabeledLines.filter((l) => l.replace(/\D/g, '').length >= 7);
-            const dateLine = unlabeledLines.find((l) => isDateLine(l));
-            const timeLine = unlabeledLines.find((l) => isTimeLine(l) && l !== dateLine);
-            const emailLine = unlabeledLines.find((l) => l.includes('@'));
-
-            if (parsedNombre) {
-                extractedName = parsedNombre;
-            } else if (nameCandidate) {
-                extractedName = nameCandidate.slice(0, 80);
+        const nextForm = savedDraft
+            ? {
+                ...savedDraft.formData,
+                ...(initialData.presetFecha ? { fecha: initialData.presetFecha } : {}),
+                ...(initialData.presetHora ? { hora: initialData.presetHora } : {}),
+                ...(initialData.presetEspecialistaId ? { especialista_id: String(initialData.presetEspecialistaId) } : {})
             }
+            : parsedForm;
 
-            cedula = parsedCedula || (digitLines.length >= 2 ? digitLines[0].replace(/\D/g, '').trim() : '');
-            telefono = parsedTelefono || (
-                digitLines.length >= 2
-                    ? digitLines[1].replace(/\D/g, '').trim()
-                    : (digitLines.length === 1 ? digitLines[0].replace(/\D/g, '').trim() : '')
-            );
-            correo = parsedCorreo || emailLine || '';
-            fechaText = parsedFecha || dateLine || '';
-            horaText = parsedHora || timeLine || '';
-        }
-
-        const nextForm = {
-            nombre: extractedName,
-            cedula,
-            telefono: telefono || String(initialData.contactPhone || '').replace(/^57(?=\d{10}$)/, ''),
-            correo,
-            service_id: '',
-            abono: 'si',
-            valor: '20000',
-            pay_method_id: '',
-            voucher_category_id: '',
-            fecha: initialData.presetFecha || parseDateText(fechaText),
-            hora: initialData.presetHora || parseTimeText(horaText),
-            referencia: '',
-            especialista_id: initialData.presetEspecialistaId ? String(initialData.presetEspecialistaId) : '',
-            ignore_schedule: false
-        };
         setFormData(nextForm);
-        setEspecialistas([]);
+        setEspecialistas(savedDraft?.especialistas || []);
         setShowVerLibresGrid(false);
         setErrorMsg('');
         setInfoMsg('');
         setStepResults(null);
         setBookingSuccess(false);
-        setMatchedCustomer(null);
+        setMatchedCustomer(savedDraft?.matchedCustomer || null);
         setCustomerCandidates([]);
-        setCustomerLookupDone(false);
-        setSelectedDatasheetId('');
+        setCustomerLookupDone(Boolean(savedDraft?.matchedCustomer));
+        setSelectedDatasheetId(savedDraft?.selectedDatasheetId || '');
         setCustomerDatasheets([]);
         setShowBankPicker(false);
         setBankPayments([]);
         setBankSearch('');
-        setSelectedBankPayment(null);
-        lastSearchedCedulaRef.current = String(cedula || '').trim();
+        setSelectedBankPayment(savedDraft?.selectedBankPayment || null);
+        setRestoredDraft(Boolean(savedDraft));
+        lastSearchedCedulaRef.current = String(nextForm.cedula || '').trim();
 
         (async () => {
             try {
@@ -605,12 +654,22 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                     .then((dsJson) => {
                         if (dsJson && Array.isArray(dsJson.items)) {
                             setDatasheetTemplates(dsJson.items);
+                            if (!savedDraft) {
+                                const defId = findDefaultGarantiaDatasheetId(dsJson.items);
+                                if (defId) setSelectedDatasheetId(defId);
+                            }
                         }
                     })
                     .catch(() => {});
                 const locs = json.locations || [];
                 setLocations(locs);
-                const defLoc = String(initialData.presetLocationId || json.default_location_id || locs[0]?.id || '');
+                const defLoc = String(
+                    initialData.presetLocationId ||
+                    savedDraft?.locationId ||
+                    json.default_location_id ||
+                    locs[0]?.id ||
+                    ''
+                );
                 setLocationId(defLoc);
                 if (defLoc) {
                     await loadLocationData(defLoc);
@@ -629,9 +688,11 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                             }
                         } catch (_) {}
                     }
-                    const lookupQ = cedula || telefono || initialData.contactPhone || extractedName;
-                    if (lookupQ) {
-                        searchCustomerInLizto(lookupQ, defLoc);
+                    if (!savedDraft?.matchedCustomer) {
+                        const lookupQ = nextForm.cedula || nextForm.telefono || initialData.contactPhone || nextForm.nombre;
+                        if (lookupQ) {
+                            searchCustomerInLizto(lookupQ, defLoc);
+                        }
                     }
                 }
             } catch (err) {
@@ -639,7 +700,7 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                 setErrorMsg(err.message || 'No se pudo conectar con Lizto.');
             }
         })();
-    }, [isOpen, initialData, loadLocationData, searchCustomerInLizto]);
+    }, [isOpen, initialData, buildInitialForm, loadLocationData, searchCustomerInLizto]);
 
     useEffect(() => {
         if (!matchedCustomer?.id) {
@@ -935,7 +996,11 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
                 onSubmit(scheduleDetails, formData);
             }
 
-            // Always show clear success screen when the appointment was created
+            // Clear saved draft for this conversation and show success screen
+            if (activeDraftKeyRef.current) {
+                delete draftsRef.current[activeDraftKeyRef.current];
+            }
+            setRestoredDraft(false);
             setBookingSuccess(true);
         } catch (error) {
             setErrorMsg(error.message);
@@ -955,8 +1020,8 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
             style={{
                 position: 'fixed',
                 inset: 0,
-                backgroundColor: 'rgba(0,0,0,0.28)',
-                pointerEvents: 'auto',
+                backgroundColor: 'transparent',
+                pointerEvents: 'none',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -967,28 +1032,82 @@ const ScheduleModal = ({ isOpen, onClose, initialData, onSubmit }) => {
             <motion.div
                 className="modal-content"
                 drag
+                dragControls={dragControls}
+                dragListener={false}
                 dragMomentum={false}
+                onPointerDown={(e) => {
+                    if (!e.target.closest('input, select, textarea, button, a, label')) {
+                        dragControls.start(e);
+                    }
+                }}
                 style={{
                     background: 'white',
                     borderRadius: '12px',
+                    border: '1px solid #cbd5e1',
                     width: '100%',
                     pointerEvents: 'auto',
                     maxWidth: showCalendarPanel ? '1140px' : '540px',
                     padding: '20px',
                     maxHeight: '92vh',
                     overflowY: 'auto',
-                    boxShadow: '0px 18px 40px rgba(15,23,42,0.25)',
+                    boxShadow: '0px 22px 50px rgba(15,23,42,0.28)',
                     transition: 'max-width 0.2s ease'
                 }}
             >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                <div
+                    style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: '14px',
+                        cursor: 'grab',
+                        userSelect: 'none'
+                    }}
+                >
                     <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px', fontSize: '17px' }}>
                         <Calendar size={20} color="#4f46e5" />
                         Agendar en Lizto
+                        {restoredDraft && (
+                            <span style={{ fontSize: '11px', fontWeight: 600, background: '#eef2ff', color: '#4338ca', padding: '2px 7px', borderRadius: '999px' }}>
+                                Borrador guardado
+                            </span>
+                        )}
                     </h3>
-                    <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
-                        <X size={20} />
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        {restoredDraft && !bookingSuccess && (
+                            <button
+                                type="button"
+                                title="Limpiar borrador y recargar datos del mensaje"
+                                onClick={() => {
+                                    if (activeDraftKeyRef.current) {
+                                        delete draftsRef.current[activeDraftKeyRef.current];
+                                    }
+                                    const fresh = buildInitialForm(initialData);
+                                    setFormData(fresh);
+                                    setSelectedDatasheetId(findDefaultGarantiaDatasheetId(datasheetTemplates));
+                                    setSelectedBankPayment(null);
+                                    setRestoredDraft(false);
+                                }}
+                                style={{
+                                    background: '#f8fafc',
+                                    border: '1px solid #e2e8f0',
+                                    borderRadius: '6px',
+                                    padding: '4px 8px',
+                                    fontSize: '11.5px',
+                                    color: '#475569',
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px'
+                                }}
+                            >
+                                <RotateCcw size={12} /> Limpiar
+                            </button>
+                        )}
+                        <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
+                            <X size={20} />
+                        </button>
+                    </div>
                 </div>
 
                 {errorMsg && (

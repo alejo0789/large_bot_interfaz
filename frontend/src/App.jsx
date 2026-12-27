@@ -1799,6 +1799,7 @@ const AuthenticatedApp = () => {
                 }}
                 initialData={
                     scheduleMessage ? {
+                        conversationId: selectedConversation?.id,
                         messageText: scheduleMessage.text,
                         contactName: selectedConversation?.contact?.name,
                         contactPhone: selectedConversation?.contact?.phone,
