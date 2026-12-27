@@ -271,20 +271,60 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
                                                 left: 2,
                                                 right: 2,
                                                 top: ((reqStartMin - GRID_START_HOUR * 60) / 60) * HOUR_HEIGHT,
-                                                height: Math.max(16, ((Math.min(reqEndMin, GRID_END_HOUR * 60) - reqStartMin) / 60) * HOUR_HEIGHT),
-                                                background: pendingSlot ? 'rgba(124, 58, 237, 0.28)' : 'rgba(124, 58, 237, 0.2)',
-                                                border: pendingSlot ? '2px dashed #7c3aed' : '2px solid #7c3aed',
+                                                height: Math.max(pendingSlot ? 52 : 16, ((Math.min(reqEndMin, GRID_END_HOUR * 60) - reqStartMin) / 60) * HOUR_HEIGHT),
+                                                background: pendingSlot ? 'rgba(237, 233, 254, 0.96)' : 'rgba(124, 58, 237, 0.2)',
+                                                border: pendingSlot ? '2px dashed #6d28d9' : '2px solid #7c3aed',
                                                 borderRadius: 6,
-                                                pointerEvents: 'none',
-                                                zIndex: 2,
-                                                padding: '2px 4px',
+                                                pointerEvents: pendingSlot ? 'auto' : 'none',
+                                                zIndex: pendingSlot ? 5 : 2,
+                                                padding: '3px 4px',
+                                                boxSizing: 'border-box',
                                                 fontSize: '9.5px',
                                                 fontWeight: 700,
-                                                color: '#5b21b6',
-                                                overflow: 'hidden'
+                                                color: '#4c1d95',
+                                                overflow: 'hidden',
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                justifyContent: 'space-between',
+                                                gap: '2px',
+                                                boxShadow: pendingSlot ? '0 4px 10px rgba(109,40,217,0.22)' : 'none'
                                             }}
                                         >
-                                            {pendingSlot ? `Confirmar (${activeTime})` : `Tu cita (${activeTime})`}
+                                            {pendingSlot ? (
+                                                <>
+                                                    <div style={{ lineHeight: 1.15 }}>
+                                                        <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                            {firstName}
+                                                        </div>
+                                                        <div style={{ color: '#6d28d9', fontSize: '10px' }}>
+                                                            {pendingSlot.time}
+                                                        </div>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            onPickSlot(pendingSlot.staffId, pendingSlot.time);
+                                                            setPendingSlot(null);
+                                                        }}
+                                                        style={{
+                                                            width: '100%',
+                                                            padding: '2px 4px',
+                                                            borderRadius: '4px',
+                                                            border: 'none',
+                                                            background: '#6d28d9',
+                                                            color: 'white',
+                                                            fontSize: '9.5px',
+                                                            fontWeight: 700,
+                                                            cursor: 'pointer'
+                                                        }}
+                                                    >
+                                                        Confirmar
+                                                    </button>
+                                                </>
+                                            ) : (
+                                                `Tu cita (${activeTime})`
+                                            )}
                                         </div>
                                     )}
 
@@ -331,87 +371,6 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
                     })}
                 </div>
             </div>
-
-            {pendingSlot && (
-                <div style={{
-                    padding: '8px 12px',
-                    borderTop: '1px solid #ddd6fe',
-                    background: '#f5f3ff',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '8px',
-                    flexShrink: 0
-                }}>
-                    <div style={{ fontSize: '12px', color: '#4c1d95' }}>
-                        <strong>{pendingSlot.staffName}</strong> · <strong>{pendingSlot.time}</strong>
-                        {selectedTime && pendingSlot.time !== selectedTime && (
-                            <span style={{ color: '#6d28d9', marginLeft: 6 }}>
-                                (hora solicitada: {selectedTime})
-                            </span>
-                        )}
-                    </div>
-                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                onPickSlot(pendingSlot.staffId, pendingSlot.time);
-                                setPendingSlot(null);
-                            }}
-                            style={{
-                                padding: '4px 10px',
-                                borderRadius: '6px',
-                                border: 'none',
-                                background: '#6d28d9',
-                                color: 'white',
-                                fontSize: '11.5px',
-                                fontWeight: 700,
-                                cursor: 'pointer'
-                            }}
-                        >
-                            Confirmar {pendingSlot.time}
-                        </button>
-                        {selectedTime && pendingSlot.time !== selectedTime && (
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    onPickSlot(pendingSlot.staffId, selectedTime);
-                                    setPendingSlot(null);
-                                }}
-                                style={{
-                                    padding: '4px 10px',
-                                    borderRadius: '6px',
-                                    border: '1px solid #8b5cf6',
-                                    background: 'white',
-                                    color: '#5b21b6',
-                                    fontSize: '11.5px',
-                                    fontWeight: 700,
-                                    cursor: 'pointer'
-                                }}
-                            >
-                                Solo especialista ({selectedTime})
-                            </button>
-                        )}
-                        <button
-                            type="button"
-                            onClick={() => setPendingSlot(null)}
-                            style={{
-                                padding: '4px 8px',
-                                borderRadius: '6px',
-                                border: '1px solid #cbd5e1',
-                                background: 'white',
-                                color: '#475569',
-                                fontSize: '11.5px',
-                                fontWeight: 600,
-                                cursor: 'pointer'
-                            }}
-                        >
-                            Cancelar
-                        </button>
-                    </div>
-                </div>
-            )}
         </div>
     );
 };
