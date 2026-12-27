@@ -285,8 +285,8 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
                                                 overflow: 'hidden',
                                                 display: 'flex',
                                                 flexDirection: 'column',
-                                                justifyContent: 'space-between',
-                                                gap: '2px',
+                                                justifyContent: 'flex-start',
+                                                gap: '4px',
                                                 boxShadow: pendingSlot ? '0 4px 10px rgba(109,40,217,0.22)' : 'none'
                                             }}
                                         >
@@ -294,10 +294,7 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
                                                 <>
                                                     <div style={{ lineHeight: 1.15 }}>
                                                         <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                            {firstName}
-                                                        </div>
-                                                        <div style={{ color: '#6d28d9', fontSize: '10px' }}>
-                                                            {pendingSlot.time}
+                                                            {firstName} · <span style={{ color: '#6d28d9' }}>{pendingSlot.time}</span>
                                                         </div>
                                                     </div>
                                                     <button
@@ -309,7 +306,7 @@ export const DayScheduleGrid = ({ date, specialists, selectedStaffId, selectedTi
                                                         }}
                                                         style={{
                                                             width: '100%',
-                                                            padding: '2px 4px',
+                                                            padding: '3px 4px',
                                                             borderRadius: '4px',
                                                             border: 'none',
                                                             background: '#6d28d9',
