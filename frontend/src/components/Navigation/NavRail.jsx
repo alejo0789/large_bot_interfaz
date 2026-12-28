@@ -201,37 +201,40 @@ const NavRail = ({ activeTab, onTabChange, isMobile, isOpen, onClose, onOpen, on
                             </>
                         )}
 
+                        {(isAdmin || hasPermission(user, 'payments_dashboard') || hasPermission(user, 'reminders')) && (
+                            <div style={{ marginTop: '24px', padding: '0 12px 12px 12px', fontSize: '0.75rem', fontWeight: 700, color: 'var(--color-gray-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                Administración
+                            </div>
+                        )}
                         {isAdmin && (
-                            <>
-                                <div style={{ marginTop: '24px', padding: '0 12px 12px 12px', fontSize: '0.75rem', fontWeight: 700, color: 'var(--color-gray-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                    Administración
-                                </div>
-                                <NavButton
-                                    icon={<ShieldCheck />}
-                                    label="Usuarios"
-                                    active={activeTab === 'admin'}
-                                    onClick={() => { onTabChange('admin'); onClose(); }}
-                                    fullWidth
-                                    adminStyle
-                                />
-                                <NavButton
-                                    icon={<CircleDollarSign />}
-                                    label="Dashboard Pagos"
-                                    active={activeTab === 'payments_dashboard'}
-                                    onClick={() => { onTabChange('payments_dashboard'); onClose(); }}
-                                    fullWidth
-                                    adminStyle
-                                />
-                                <NavButton
-                                    icon={<BellRing />}
-                                    label="Recordatorios"
-                                    active={activeTab === 'reminders'}
-                                    onClick={() => { onTabChange('reminders'); onClose(); }}
-                                    fullWidth
-                                    adminStyle
-                                />
-
-                            </>
+                            <NavButton
+                                icon={<ShieldCheck />}
+                                label="Usuarios"
+                                active={activeTab === 'admin'}
+                                onClick={() => { onTabChange('admin'); onClose(); }}
+                                fullWidth
+                                adminStyle
+                            />
+                        )}
+                        {(isAdmin || hasPermission(user, 'payments_dashboard')) && (
+                            <NavButton
+                                icon={<CircleDollarSign />}
+                                label="Dashboard Pagos"
+                                active={activeTab === 'payments_dashboard'}
+                                onClick={() => { onTabChange('payments_dashboard'); onClose(); }}
+                                fullWidth
+                                adminStyle
+                            />
+                        )}
+                        {(isAdmin || hasPermission(user, 'reminders')) && (
+                            <NavButton
+                                icon={<BellRing />}
+                                label="Recordatorios"
+                                active={activeTab === 'reminders'}
+                                onClick={() => { onTabChange('reminders'); onClose(); }}
+                                fullWidth
+                                adminStyle
+                            />
                         )}
 
                         <div style={{ marginTop: isAdmin ? '8px' : '24px', padding: '0 12px 12px 12px', fontSize: '0.75rem', fontWeight: 700, color: 'var(--color-gray-400)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
@@ -385,30 +388,31 @@ const NavRail = ({ activeTab, onTabChange, isMobile, isOpen, onClose, onOpen, on
                 )}
 
                 {isAdmin && (
-                    <>
-                        <NavButton
-                            icon={<ShieldCheck />}
-                            label="Admin"
-                            active={activeTab === 'admin'}
-                            onClick={() => onTabChange('admin')}
-                            adminStyle
-                        />
-                        <NavButton
-                            icon={<CircleDollarSign />}
-                            label="Pagos"
-                            active={activeTab === 'payments_dashboard'}
-                            onClick={() => onTabChange('payments_dashboard')}
-                            adminStyle
-                        />
-                        <NavButton
-                            icon={<BellRing />}
-                            label="Recordatorios"
-                            active={activeTab === 'reminders'}
-                            onClick={() => onTabChange('reminders')}
-                            adminStyle
-                        />
-
-                    </>
+                    <NavButton
+                        icon={<ShieldCheck />}
+                        label="Admin"
+                        active={activeTab === 'admin'}
+                        onClick={() => onTabChange('admin')}
+                        adminStyle
+                    />
+                )}
+                {(isAdmin || hasPermission(user, 'payments_dashboard')) && (
+                    <NavButton
+                        icon={<CircleDollarSign />}
+                        label="Pagos"
+                        active={activeTab === 'payments_dashboard'}
+                        onClick={() => onTabChange('payments_dashboard')}
+                        adminStyle
+                    />
+                )}
+                {(isAdmin || hasPermission(user, 'reminders')) && (
+                    <NavButton
+                        icon={<BellRing />}
+                        label="Recordatorios"
+                        active={activeTab === 'reminders'}
+                        onClick={() => onTabChange('reminders')}
+                        adminStyle
+                    />
                 )}
 
                 <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', marginBottom: '24px' }}>
