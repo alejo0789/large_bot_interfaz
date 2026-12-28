@@ -1116,10 +1116,32 @@ router.post('/reconcile-bancolombia', async (req, res) => {
             return matches / Math.min(ta.length, tb.length);
         };
 
-        const runPass = (maxDiff, matchType) => {
+        const runPass = (maxDiff, matchType, { requireNameMatch = false, skipAmbiguousAmounts = false } = {}) => {
+            const liztoAmtCounts = new Map();
+            const bankAmtCounts = new Map();
+            if (skipAmbiguousAmounts) {
+                liztoMovements.forEach((m, idx) => {
+                    if (usedLiztoIdx.has(idx)) return;
+                    const k = Math.round(Number(m.amount || 0));
+                    liztoAmtCounts.set(k, (liztoAmtCounts.get(k) || 0) + 1);
+                });
+                bankRows.forEach((b) => {
+                    if (usedBankIds.has(b.id)) return;
+                    const k = Math.round(Number(b.amount || 0));
+                    bankAmtCounts.set(k, (bankAmtCounts.get(k) || 0) + 1);
+                });
+            }
+
             liztoMovements.forEach((lMov, lIdx) => {
                 if (usedLiztoIdx.has(lIdx)) return;
                 const lAmt = Number(lMov.amount || 0);
+                const lAmtKey = Math.round(lAmt);
+                if (
+                    skipAmbiguousAmounts &&
+                    (Math.abs(lAmt - 20000) < 1 || (liztoAmtCounts.get(lAmtKey) || 0) > 1 || (bankAmtCounts.get(lAmtKey) || 0) > 1)
+                ) {
+                    return;
+                }
                 const lMs = toMs(lMov.date);
 
                 let bestBank = null;
@@ -1131,8 +1153,10 @@ router.post('/reconcile-bancolombia', async (req, res) => {
                     const diff = Math.abs(bAmt - lAmt);
                     if (maxDiff === 0 ? diff >= 0.01 : diff > maxDiff) continue;
 
-                    const timeDiff = (lMs && bRow.dt) ? Math.abs(new Date(bRow.dt).getTime() - lMs) : 0;
                     const nameScore = lMov.customer_name ? computeNameSimilarity(lMov.customer_name, bRow.payer_name) : 0;
+                    if (requireNameMatch && nameScore < 0.4) continue;
+
+                    const timeDiff = (lMs && bRow.dt) ? Math.abs(new Date(bRow.dt).getTime() - lMs) : 0;
                     const score = diff * 1000000 + timeDiff - nameScore * 3600000;
                     if (score < bestScore) {
                         bestScore = score;
@@ -1161,11 +1185,14 @@ router.post('/reconcile-bancolombia', async (req, res) => {
             });
         };
 
-        // Pass 1: Exact amount 1-to-1
-        runPass(0, 'exact');
+        // Pass 1A: Exact amount + matching name first (prevents stealing repeated amounts like $20,000)
+        runPass(0, 'exact', { requireNameMatch: true });
+        // Pass 1B: Remaining exact amounts only if unique/unambiguous (never auto-guess $20,000 or repeated amounts without name match)
+        runPass(0, 'exact', { skipAmbiguousAmounts: true });
         // Pass 2: Small rounding tolerance (e.g. +/- $200 for $161,900 vs $162,000)
         if (tolerance > 0) {
-            runPass(tolerance, 'rounded');
+            runPass(tolerance, 'rounded', { requireNameMatch: true });
+            runPass(tolerance, 'rounded', { skipAmbiguousAmounts: true });
         }
 
         // Mark matched bank payments as reconciled so they don't show up as available in Buscar abono
