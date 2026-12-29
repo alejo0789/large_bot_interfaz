@@ -3,9 +3,13 @@
  * Allows authorized phone numbers to move stock from Bodega -> Vitrina via WhatsApp.
  * Example: "movimiento bodega a vitrina ambrosia 60 3 aurora 5 banao 3"
  */
+const axios = require('axios');
 const { pool } = require('../config/database');
 const { getPureDigits } = require('../utils/phoneUtils');
 const whatsappFactory = require('./whatsappFactory');
+
+const AI_AGENT_SERVICE_URL = (process.env.AI_AGENT_SERVICE_URL || 'http://127.0.0.1:8010').replace(/\/+$/, '');
+const AI_AGENT_INTERNAL_KEY = (process.env.AI_AGENT_INTERNAL_KEY || '').trim();
 
 function normalizeText(s) {
     return String(s || '')
@@ -229,10 +233,118 @@ async function ensureWhatsappPendingTable() {
             user_id VARCHAR(120) NOT NULL,
             user_name VARCHAR(255) NOT NULL,
             items JSONB NOT NULL,
+            action_type VARCHAR(40) NOT NULL DEFAULT 'bodega_to_vitrina',
+            meta JSONB,
             expires_at TIMESTAMPTZ NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     `);
+    await pool.query(`ALTER TABLE inventory_whatsapp_pending ADD COLUMN IF NOT EXISTS action_type VARCHAR(40) NOT NULL DEFAULT 'bodega_to_vitrina'`);
+    await pool.query(`ALTER TABLE inventory_whatsapp_pending ADD COLUMN IF NOT EXISTS meta JSONB`);
+}
+
+function isBodegaIngressTrigger(rawText) {
+    const norm = normalizeText(rawText);
+    return [
+        'ingresar a bodega',
+        'ingreso a bodega',
+        'ingresar bodega',
+        'ingreso bodega'
+    ].includes(norm);
+}
+
+function resolveMediaFetchUrl(mediaUrl) {
+    const s = String(mediaUrl || '').trim();
+    if (!s) return '';
+    if (/^https?:\/\//i.test(s) || s.startsWith('data:')) return s;
+    const base = (process.env.INTERNAL_BACKEND_URL || `http://127.0.0.1:${process.env.PORT || 4000}`).replace(/\/+$/, '');
+    return `${base}${s.startsWith('/') ? '' : '/'}${s}`;
+}
+
+async function executeBodegaIngressItems(items, actor, dbPhone, meta = {}) {
+    const liztoRouter = require('../routes/lizto');
+    const tenantSlug = String(meta?.tenantSlug || 'cali');
+    const remisionLabel = meta?.remision_number ? `Remisión ${meta.remision_number}` : 'Remisión WhatsApp';
+    const added = [];
+    const errors = [];
+
+    for (const item of items) {
+        const pid = Number(item.product_id);
+        const qty = Math.round(Number(item.quantity) * 100) / 100;
+        const prodName = item.product_name;
+
+        try {
+            const liztoRes = await liztoRouter.addLiztoProductStock(
+                { user: { id: actor.user_id || 'wa_bot' }, tenant: { slug: tenantSlug } },
+                {
+                    product_id: pid,
+                    quantity: qty,
+                    code_movement_type: 108,
+                    annotations: `${remisionLabel} · ${actor.user_name} (${dbPhone})`
+                }
+            );
+            if (liztoRes?.missingCredentials) {
+                errors.push(`• *${prodName}*: falta conectar Lizto en la sede (${tenantSlug})`);
+                continue;
+            }
+        } catch (liztoErr) {
+            const detail = liztoErr.response?.data?.detail || liztoErr.response?.data?.error || liztoErr.message;
+            errors.push(`• *${prodName}*: error en Lizto (${detail})`);
+            continue;
+        }
+
+        await pool.query('BEGIN');
+        try {
+            const { rows: curRows } = await pool.query(
+                `SELECT bodega_qty, product_name, sku FROM inventory_bodega WHERE product_id = $1 FOR UPDATE`,
+                [pid]
+            );
+            const finalName = curRows[0]?.product_name || prodName;
+            const sku = curRows[0]?.sku || item.sku || '';
+            const bodegaBefore = Math.round(Number(curRows[0]?.bodega_qty ?? 0) * 100) / 100;
+            const bodegaAfter = Math.round((bodegaBefore + qty) * 100) / 100;
+
+            if (curRows.length > 0) {
+                await pool.query(
+                    `UPDATE inventory_bodega
+                     SET bodega_qty = $1, updated_by_id = $2, updated_by_name = $3, updated_at = NOW()
+                     WHERE product_id = $4`,
+                    [bodegaAfter, actor.user_id, actor.user_name, pid]
+                );
+            } else {
+                await pool.query(
+                    `INSERT INTO inventory_bodega (product_id, product_name, sku, bodega_qty, updated_by_id, updated_by_name)
+                     VALUES ($1, $2, $3, $4, $5, $6)`,
+                    [pid, finalName, sku, bodegaAfter, actor.user_id, actor.user_name]
+                );
+            }
+
+            await pool.query(
+                `INSERT INTO inventory_movements
+                 (product_id, product_name, sku, movement_type, quantity, bodega_before, bodega_after, note, user_id, user_name)
+                 VALUES ($1, $2, $3, 'ingreso_bodega', $4, $5, $6, $7, $8, $9)`,
+                [
+                    pid,
+                    finalName,
+                    sku,
+                    qty,
+                    bodegaBefore,
+                    bodegaAfter,
+                    `${remisionLabel} por WhatsApp (${dbPhone})`,
+                    actor.user_id,
+                    actor.user_name
+                ]
+            );
+
+            await pool.query('COMMIT');
+            added.push(`• *${finalName}*: +${qty} (Bodega: ${bodegaBefore} → ${bodegaAfter})`);
+        } catch (txErr) {
+            await pool.query('ROLLBACK');
+            errors.push(`• *${prodName}*: subió a Lizto pero falló en Bodega CRM (${txErr.message})`);
+        }
+    }
+
+    return { moved: added, errors };
 }
 
 const CONFIRM_WORDS = new Set(['confirmar', 'confirmo', 'si', 'ok', 'dale', 'listo', 'aceptar']);
@@ -297,7 +409,7 @@ async function executeMovementItems(items, actor, dbPhone) {
     return { moved, errors };
 }
 
-async function tryHandleMovementCommand({ dbPhone, messageText }) {
+async function tryHandleMovementCommand({ dbPhone, messageText, mediaUrl = null, mediaType = null, tenantSlug = 'cali' }) {
     const normReply = normalizeText(messageText);
     const isConfirm = CONFIRM_WORDS.has(normReply);
     const isCancel = CANCEL_WORDS.has(normReply);
@@ -315,21 +427,35 @@ async function tryHandleMovementCommand({ dbPhone, messageText }) {
             await pool.query(`DELETE FROM inventory_whatsapp_pending WHERE phone = $1`, [pending.phone]);
 
             if (isCancel) {
-                console.log(`❌ [InventoryWA] Movimiento cancelado por ${pending.user_name} (${dbPhone})`);
+                console.log(`❌ [InventoryWA] Operación cancelada por ${pending.user_name} (${dbPhone})`);
                 await whatsappFactory.sendText(
                     dbPhone,
-                    '❌ *Movimiento cancelado.* No se realizaron cambios en bodega.'
+                    '❌ *Operación cancelada.* No se realizaron cambios en inventario.'
+                );
+                return { handled: true, cancelled: true };
+            }
+
+            if (pending.action_type === 'awaiting_remision') {
+                await whatsappFactory.sendText(
+                    dbPhone,
+                    '❌ *Ingreso a Bodega cancelado.* Cuando quieras iniciar de nuevo escribe *ingresar a bodega*.'
                 );
                 return { handled: true, cancelled: true };
             }
 
             const items = Array.isArray(pending.items) ? pending.items : [];
-            console.log(`✅ [InventoryWA] Confirmando movimiento de ${pending.user_name} (${dbPhone}): ${items.length} ítems`);
-            const { moved, errors } = await executeMovementItems(items, pending, dbPhone);
+            const isIngress = pending.action_type === 'ingresar_bodega';
+            console.log(`✅ [InventoryWA] Confirmando ${pending.action_type} de ${pending.user_name} (${dbPhone}): ${items.length} ítems`);
+            const { moved, errors } = isIngress
+                ? await executeBodegaIngressItems(items, pending, dbPhone, pending.meta || {})
+                : await executeMovementItems(items, pending, dbPhone);
 
             const lines = [];
             if (moved.length > 0) {
-                lines.push(`✅ *Movimiento Bodega → Vitrina confirmado* (${pending.user_name}):\n${moved.join('\n')}`);
+                const header = isIngress
+                    ? `✅ *Ingreso a Bodega + Lizto confirmado* (${pending.user_name}):`
+                    : `✅ *Movimiento Bodega → Vitrina confirmado* (${pending.user_name}):`;
+                lines.push(`${header}\n${moved.join('\n')}`);
             }
             if (errors.length > 0) {
                 lines.push(`⚠️ *No se pudieron procesar:*\n${errors.join('\n')}`);
@@ -340,6 +466,176 @@ async function tryHandleMovementCommand({ dbPhone, messageText }) {
         } catch (err) {
             console.error('❌ [InventoryWA] Error confirming movement:', err.message);
             return { handled: false };
+        }
+    }
+
+    // 1. Trigger "ingresar a bodega" -> ask authorized user to send the remisión (image or PDF)
+    if (isBodegaIngressTrigger(messageText)) {
+        try {
+            await ensureWhatsappAuthTable();
+            const { rows: authRows } = await pool.query(
+                `SELECT * FROM inventory_whatsapp_auth WHERE is_active = TRUE`
+            );
+            const authorized = authRows.find((r) => phoneMatches(r.phone, dbPhone));
+            if (!authorized) {
+                console.log(`ℹ️ [InventoryWA] Ingreso a bodega ignorado: teléfono ${dbPhone} no autorizado`);
+                return { handled: false };
+            }
+
+            await ensureWhatsappPendingTable();
+            await pool.query(
+                `INSERT INTO inventory_whatsapp_pending (phone, user_id, user_name, items, action_type, meta, expires_at)
+                 VALUES ($1, $2, $3, '[]'::jsonb, 'awaiting_remision', $4::jsonb, NOW() + INTERVAL '15 minutes')
+                 ON CONFLICT (phone) DO UPDATE SET
+                    user_id = EXCLUDED.user_id,
+                    user_name = EXCLUDED.user_name,
+                    items = '[]'::jsonb,
+                    action_type = 'awaiting_remision',
+                    meta = EXCLUDED.meta,
+                    expires_at = EXCLUDED.expires_at,
+                    created_at = NOW()`,
+                [dbPhone, authorized.user_id, authorized.user_name, JSON.stringify({ tenantSlug })]
+            );
+
+            await whatsappFactory.sendText(
+                dbPhone,
+                `📦 *Ingreso a Bodega* (${authorized.user_name})\nPor favor envía la *hoja de remisión* (imagen o PDF).`
+            );
+            return { handled: true, awaitingRemision: true };
+        } catch (err) {
+            console.error('❌ [InventoryWA] Error starting bodega ingress:', err.message);
+            return { handled: false };
+        }
+    }
+
+    // 2. If user has pending 'awaiting_remision' and sends an image or PDF, extract products & ask confirmation
+    if (mediaUrl && (mediaType === 'image' || mediaType === 'document' || /\.pdf(\?|$)/i.test(String(mediaUrl)))) {
+        try {
+            await ensureWhatsappPendingTable();
+            await pool.query(`DELETE FROM inventory_whatsapp_pending WHERE expires_at <= NOW()`).catch(() => {});
+            const { rows: pendingRows } = await pool.query(
+                `SELECT * FROM inventory_whatsapp_pending WHERE expires_at > NOW() AND action_type = 'awaiting_remision'`
+            );
+            const awaiting = pendingRows.find((r) => phoneMatches(r.phone, dbPhone));
+            if (awaiting) {
+                const { rows: products } = await pool.query(
+                    `SELECT product_id, product_name, sku, bodega_qty FROM inventory_bodega`
+                );
+
+                const headers = {};
+                if (AI_AGENT_INTERNAL_KEY) headers['X-Internal-Key'] = AI_AGENT_INTERNAL_KEY;
+                const fetchUrl = resolveMediaFetchUrl(mediaUrl);
+
+                const aiResp = await axios.post(
+                    `${AI_AGENT_SERVICE_URL}/internal/analyze-remision`,
+                    {
+                        media_url: fetchUrl,
+                        products_catalog: products.map((p) => ({
+                            product_id: Number(p.product_id),
+                            product_name: p.product_name,
+                            sku: p.sku || ''
+                        }))
+                    },
+                    { headers, timeout: 60000 }
+                );
+                const remision = aiResp.data?.remision || {};
+                const rawItems = Array.isArray(remision.items) ? remision.items : [];
+
+                if (!remision.is_remision || rawItems.length === 0) {
+                    await whatsappFactory.sendText(
+                        dbPhone,
+                        '⚠️ No pude identificar productos ni cantidades en ese archivo. Por favor envía una imagen o PDF más claro de la *hoja de remisión*, o escribe *CANCELAR*.'
+                    );
+                    return { handled: true };
+                }
+
+                const byId = new Map(products.map((p) => [Number(p.product_id), p]));
+                const validItems = [];
+                const previewLines = [];
+                const errors = [];
+
+                for (const it of rawItems) {
+                    const qty = Math.round(Number(it.quantity || 0) * 100) / 100;
+                    if (!qty || qty <= 0) continue;
+
+                    let matchedProd = it.matched_product_id ? byId.get(Number(it.matched_product_id)) : null;
+                    if (!matchedProd) {
+                        let bestScore = 0;
+                        for (const p of products) {
+                            const sc = scoreProductMatch(it.raw_name, p.product_name);
+                            if (sc > bestScore) {
+                                bestScore = sc;
+                                matchedProd = p;
+                            }
+                        }
+                        if (!matchedProd || bestScore < 0.55) {
+                            matchedProd = null;
+                        }
+                    }
+
+                    if (!matchedProd) {
+                        errors.push(`• *${it.raw_name}* (+${qty}): no encontrado en catálogo Lizto`);
+                        continue;
+                    }
+
+                    const pid = Number(matchedProd.product_id);
+                    const bodegaBefore = Math.round(Number(matchedProd.bodega_qty ?? 0) * 100) / 100;
+                    const bodegaAfter = Math.round((bodegaBefore + qty) * 100) / 100;
+                    validItems.push({
+                        product_id: pid,
+                        product_name: matchedProd.product_name,
+                        sku: matchedProd.sku || '',
+                        quantity: qty,
+                        bodega_before: bodegaBefore
+                    });
+                    previewLines.push(`• *${matchedProd.product_name}*: +${qty} (Bodega: ${bodegaBefore} → ${bodegaAfter})`);
+                }
+
+                const lines = [];
+                if (validItems.length > 0) {
+                    const remMeta = {
+                        ...(awaiting.meta || {}),
+                        tenantSlug: awaiting.meta?.tenantSlug || tenantSlug,
+                        remision_number: remision.remision_number || ''
+                    };
+                    await pool.query(
+                        `UPDATE inventory_whatsapp_pending
+                         SET items = $1::jsonb,
+                             action_type = 'ingresar_bodega',
+                             meta = $2::jsonb,
+                             expires_at = NOW() + INTERVAL '10 minutes'
+                         WHERE phone = $3`,
+                        [JSON.stringify(validItems), JSON.stringify(remMeta), awaiting.phone]
+                    );
+                    const remTag = remision.remision_number ? ` · ${remision.remision_number}` : '';
+                    lines.push(`📋 *Resumen Ingreso a Bodega + Lizto* (${awaiting.user_name}${remTag}):\n${previewLines.join('\n')}`);
+                }
+                if (errors.length > 0) {
+                    lines.push(`⚠️ *No se pudieron asociar:*\n${errors.join('\n')}`);
+                }
+                if (validItems.length > 0) {
+                    const promptText = lines.join('\n\n');
+                    if (promptText.length <= 1000 && typeof whatsappFactory.sendButtons === 'function') {
+                        await whatsappFactory.sendButtons(dbPhone, promptText, [
+                            { id: 'inv_confirm', title: '✅ Confirmar' },
+                            { id: 'inv_cancel', title: '❌ Cancelar' }
+                        ]);
+                    } else {
+                        lines.push('Responde *CONFIRMAR* (o *SI*) para ingresar a Lizto y Bodega, o *CANCELAR* para descartar.');
+                        await whatsappFactory.sendText(dbPhone, lines.join('\n\n'));
+                    }
+                } else {
+                    await whatsappFactory.sendText(dbPhone, lines.join('\n\n'));
+                }
+                return { handled: true, pending: validItems.length > 0, pendingCount: validItems.length };
+            }
+        } catch (err) {
+            console.error('❌ [InventoryWA] Error analyzing remision media:', err.message);
+            await whatsappFactory.sendText(
+                dbPhone,
+                '❌ Ocurrió un error leyendo la hoja de remisión. Intenta enviarla de nuevo o responde *CANCELAR*.'
+            ).catch(() => {});
+            return { handled: true };
         }
     }
 
@@ -419,12 +715,14 @@ async function tryHandleMovementCommand({ dbPhone, messageText }) {
         if (validItems.length > 0) {
             await ensureWhatsappPendingTable();
             await pool.query(
-                `INSERT INTO inventory_whatsapp_pending (phone, user_id, user_name, items, expires_at)
-                 VALUES ($1, $2, $3, $4::jsonb, NOW() + INTERVAL '10 minutes')
+                `INSERT INTO inventory_whatsapp_pending (phone, user_id, user_name, items, action_type, meta, expires_at)
+                 VALUES ($1, $2, $3, $4::jsonb, 'bodega_to_vitrina', NULL, NOW() + INTERVAL '10 minutes')
                  ON CONFLICT (phone) DO UPDATE SET
                     user_id = EXCLUDED.user_id,
                     user_name = EXCLUDED.user_name,
                     items = EXCLUDED.items,
+                    action_type = 'bodega_to_vitrina',
+                    meta = NULL,
                     expires_at = EXCLUDED.expires_at,
                     created_at = NOW()`,
                 [dbPhone, authorized.user_id, authorized.user_name, JSON.stringify(validItems)]

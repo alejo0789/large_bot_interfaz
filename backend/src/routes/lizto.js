@@ -1551,7 +1551,7 @@ router.get('/inventory/products', async (req, res) => {
     }
 });
 
-async function subtrackLiztoProductStock(req, payload) {
+async function adjustLiztoProductStock(action, req, payload) {
     const scope = getScopeKey(req);
     let effectiveScope = scope;
 
@@ -1585,13 +1585,21 @@ async function subtrackLiztoProductStock(req, payload) {
 
     return callMicroWithAutoRelogin(effectiveScope, {
         method: 'post',
-        url: `${LIZTO_SERVICE_URL}/api/inventory/subtrack`,
+        url: `${LIZTO_SERVICE_URL}/api/inventory/${action}`,
         data: {
             ...payload,
             ...(resolvedLocationId ? { location_id: resolvedLocationId } : {})
         },
         timeout: 45000
     });
+}
+
+async function subtrackLiztoProductStock(req, payload) {
+    return adjustLiztoProductStock('subtrack', req, payload);
+}
+
+async function addLiztoProductStock(req, payload) {
+    return adjustLiztoProductStock('add', req, payload);
 }
 
 async function fetchLiztoStaff(req, locationId = null, refresh = false) {
@@ -1641,6 +1649,7 @@ router.callMicroWithAutoRelogin = callMicroWithAutoRelogin;
 router.getScopeKey = getScopeKey;
 router.fetchLiztoInventoryProducts = fetchLiztoInventoryProducts;
 router.subtrackLiztoProductStock = subtrackLiztoProductStock;
+router.addLiztoProductStock = addLiztoProductStock;
 router.fetchLiztoStaff = fetchLiztoStaff;
 
 module.exports = router;

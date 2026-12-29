@@ -341,11 +341,14 @@ router.post('/', async (req, res) => {
             }
 
             let inventoryHandled = { handled: false };
-            if (!confirmationHandled && messageText) {
+            if (!confirmationHandled && (messageText || mediaUrl)) {
                 try {
                     inventoryHandled = await inventoryWhatsappService.tryHandleMovementCommand({
                         dbPhone,
-                        messageText
+                        messageText,
+                        mediaUrl,
+                        mediaType,
+                        tenantSlug: tenant?.slug || 'cali'
                     });
                 } catch (err) {
                     console.warn('⚠️ [OfficialWebk] Inventory command error:', err.message);
