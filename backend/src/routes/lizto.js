@@ -993,16 +993,39 @@ router.post('/reconcile-bancolombia', async (req, res) => {
 
         const startTs = `${from}T00:00:00-05:00`;
         const endTs = `${to}T23:59:59.999-05:00`;
-        const { rows: bankRows } = await pool.query(
-            `SELECT id, reference, amount::numeric AS amount, bank, payer_name,
-                    COALESCE(payment_date, created_at) AS dt, email_subject, status
-             FROM payments
-             WHERE COALESCE(direction, 'incoming') = 'incoming'
-               AND COALESCE(payment_date, created_at) >= $1::timestamptz
-               AND COALESCE(payment_date, created_at) <= $2::timestamptz
-             ORDER BY dt ASC`,
-            [startTs, endTs]
-        );
+        const prevFromDate = new Date(`${from}T12:00:00-05:00`);
+        prevFromDate.setDate(prevFromDate.getDate() - 1);
+        const prevFromStr = prevFromDate.toISOString().slice(0, 10);
+        const prevStartTs = `${prevFromStr}T14:00:00-05:00`;
+
+        const [{ rows: bankRows }, { rows: carryoverRows }] = await Promise.all([
+            pool.query(
+                `SELECT id, reference, amount::numeric AS amount, bank, payer_name,
+                        COALESCE(payment_date, created_at) AS dt, email_subject, status
+                 FROM payments
+                 WHERE COALESCE(direction, 'incoming') = 'incoming'
+                   AND COALESCE(payment_date, created_at) >= $1::timestamptz
+                   AND COALESCE(payment_date, created_at) <= $2::timestamptz
+                 ORDER BY dt ASC`,
+                [startTs, endTs]
+            ),
+            pool.query(
+                `SELECT id, reference, amount::numeric AS amount, bank, payer_name,
+                        COALESCE(payment_date, created_at) AS dt, email_subject, status
+                 FROM payments
+                 WHERE COALESCE(direction, 'incoming') = 'incoming'
+                   AND reconciled_at IS NULL
+                   AND COALESCE(payment_date, created_at) >= $1::timestamptz
+                   AND COALESCE(payment_date, created_at) < $2::timestamptz
+                 ORDER BY dt ASC`,
+                [prevStartTs, startTs]
+            )
+        ]);
+
+        const candidateBankRows = [
+            ...bankRows.map((b) => ({ ...b, is_carryover: false })),
+            ...carryoverRows.map((b) => ({ ...b, is_carryover: true }))
+        ];
 
         const toMs = (val) => {
             if (!val) return 0;
@@ -1021,7 +1044,7 @@ router.post('/reconcile-bancolombia', async (req, res) => {
 
         // Pass 0: Explicit multi-client associations saved in payment_allocations (e.g. $40k -> 2x $20k)
         try {
-            const bankIds = bankRows.map((b) => b.id);
+            const bankIds = candidateBankRows.map((b) => b.id);
             if (bankIds.length > 0) {
                 const { rows: allocRows } = await pool.query(
                     `SELECT payment_id, allocated_amount::numeric AS allocated_amount, customer_name, lizto_transaction_id, created_by
@@ -1035,7 +1058,7 @@ router.post('/reconcile-bancolombia', async (req, res) => {
                     allocByPayment.get(a.payment_id).push(a);
                 }
 
-                for (const bRow of bankRows) {
+                for (const bRow of candidateBankRows) {
                     const allocs = allocByPayment.get(bRow.id);
                     if (!allocs || allocs.length === 0) continue;
 
@@ -1147,8 +1170,9 @@ router.post('/reconcile-bancolombia', async (req, res) => {
                 let bestBank = null;
                 let bestScore = Infinity;
 
-                for (const bRow of bankRows) {
+                for (const bRow of candidateBankRows) {
                     if (usedBankIds.has(bRow.id)) continue;
+                    if (skipAmbiguousAmounts && bRow.is_carryover) continue;
                     const bAmt = Number(bRow.amount || 0);
                     const diff = Math.abs(bAmt - lAmt);
                     if (maxDiff === 0 ? diff >= 0.01 : diff > maxDiff) continue;
@@ -1156,8 +1180,13 @@ router.post('/reconcile-bancolombia', async (req, res) => {
                     const nameScore = lMov.customer_name ? computeNameSimilarity(lMov.customer_name, bRow.payer_name) : 0;
                     if (requireNameMatch && nameScore < 0.4) continue;
 
-                    const timeDiff = (lMs && bRow.dt) ? Math.abs(new Date(bRow.dt).getTime() - lMs) : 0;
-                    const score = diff * 1000000 + timeDiff - nameScore * 3600000;
+                    const bMs = bRow.dt ? new Date(bRow.dt).getTime() : 0;
+                    const rawTimeDiff = (lMs && bMs) ? Math.abs(bMs - lMs) : 0;
+                    const timeDiff = bRow.is_carryover && lMs && bMs
+                        ? Math.min(rawTimeDiff, Math.abs(bMs + 86400000 - lMs))
+                        : rawTimeDiff;
+                    const carryoverPenalty = bRow.is_carryover ? 600000 : 0;
+                    const score = diff * 1000000 + timeDiff + carryoverPenalty - nameScore * 3600000;
                     if (score < bestScore) {
                         bestScore = score;
                         bestBank = bRow;
@@ -1225,18 +1254,34 @@ router.post('/reconcile-bancolombia', async (req, res) => {
                 status: b.status
             }));
 
+        const unmatchedCandidateBank = candidateBankRows
+            .filter((b) => !usedBankIds.has(b.id))
+            .map((b) => ({
+                id: b.id,
+                amount: Number(b.amount || 0),
+                payer_name: b.payer_name || '',
+                reference: b.reference || '',
+                dt: b.dt,
+                status: b.status,
+                is_carryover: Boolean(b.is_carryover)
+            }));
+
         const rawUnmatchedLizto = liztoMovements.filter((_, idx) => !usedLiztoIdx.has(idx));
         const unmatchedLizto = rawUnmatchedLizto.map((lMov) => {
             const lAmt = Number(lMov.amount || 0);
             const lMs = toMs(lMov.date);
             const lName = lMov.customer_name || '';
 
-            const suggestions = unmatchedBank
+            const suggestions = unmatchedCandidateBank
                 .map((b) => {
                     const bAmt = Number(b.amount || 0);
                     const amountDiff = Math.abs(bAmt - lAmt);
                     const bMs = b.dt ? new Date(b.dt).getTime() : 0;
-                    const timeDiffMin = (lMs && bMs) ? Math.round(Math.abs(bMs - lMs) / 60000) : null;
+                    const rawDiffMs = (lMs && bMs) ? Math.abs(bMs - lMs) : null;
+                    const effDiffMs = (b.is_carryover && lMs && bMs)
+                        ? Math.min(rawDiffMs, Math.abs(bMs + 86400000 - lMs))
+                        : rawDiffMs;
+                    const timeDiffMin = effDiffMs !== null ? Math.round(effDiffMs / 60000) : null;
                     const nameScore = lName ? computeNameSimilarity(lName, b.payer_name) : 0;
 
                     const amountScale = Math.max(lAmt * 0.25, 10000);
@@ -1255,6 +1300,7 @@ router.post('/reconcile-bancolombia', async (req, res) => {
                         : (0.55 * amountScore + 0.45 * timeScore);
 
                     const reasons = [];
+                    if (b.is_carryover) reasons.push('Día anterior (caja cerrada)');
                     if (timeDiffMin !== null && timeDiffMin <= 60) reasons.push('Hora cercana');
                     if (amountDiff <= Math.max(5000, lAmt * 0.1)) reasons.push('Valor cercano');
                     if (nameScore >= 0.4) reasons.push('Nombre similar');
