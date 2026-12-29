@@ -1042,6 +1042,32 @@ router.post('/reconcile-bancolombia', async (req, res) => {
         const usedLiztoIdx = new Set();
         const matched = [];
 
+        const normalizeNameTokens = (str) => {
+            if (!str) return [];
+            const stop = new Set(['de', 'la', 'el', 'del', 'los', 'las', 'y']);
+            return String(str)
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .replace(/[^a-z0-9\s]/g, ' ')
+                .split(/\s+/)
+                .filter((w) => w.length >= 2 && !stop.has(w));
+        };
+
+        const computeNameSimilarity = (a, b) => {
+            const ta = normalizeNameTokens(a);
+            const tb = normalizeNameTokens(b);
+            if (ta.length === 0 || tb.length === 0) return 0;
+            const setB = new Set(tb);
+            let matches = 0;
+            for (const w of ta) {
+                if (setB.has(w) || tb.some((wb) => wb.includes(w) || w.includes(wb))) {
+                    matches += 1;
+                }
+            }
+            return matches / Math.min(ta.length, tb.length);
+        };
+
         // Pass 0: Explicit multi-client associations saved in payment_allocations (e.g. $40k -> 2x $20k)
         try {
             const bankIds = candidateBankRows.map((b) => b.id);
@@ -1073,7 +1099,19 @@ router.post('/reconcile-bancolombia', async (req, res) => {
                                 (String(m.transaction_id || '') === txId || String(m.id || '') === txId || String(m.document || '').includes(txId))
                             )
                             : -1;
-                        if (lIdx === -1) {
+                        if (lIdx === -1 && a.customer_name) {
+                            let bestNameScore = 0;
+                            liztoMovements.forEach((m, idx) => {
+                                if (usedLiztoIdx.has(idx)) return;
+                                if (Math.abs(Number(m.amount || 0) - aAmt) >= 0.01) return;
+                                const score = computeNameSimilarity(a.customer_name, m.customer_name);
+                                if (score >= 0.4 && score > bestNameScore) {
+                                    bestNameScore = score;
+                                    lIdx = idx;
+                                }
+                            });
+                        }
+                        if (lIdx === -1 && !a.customer_name && Math.abs(aAmt - 20000) >= 1) {
                             lIdx = liztoMovements.findIndex((m, idx) =>
                                 !usedLiztoIdx.has(idx) && Math.abs(Number(m.amount || 0) - aAmt) < 0.01
                             );
@@ -1112,32 +1150,6 @@ router.post('/reconcile-bancolombia', async (req, res) => {
                 }
             }
         } catch (_) {}
-
-        const normalizeNameTokens = (str) => {
-            if (!str) return [];
-            const stop = new Set(['de', 'la', 'el', 'del', 'los', 'las', 'y']);
-            return String(str)
-                .normalize('NFD')
-                .replace(/[\u0300-\u036f]/g, '')
-                .toLowerCase()
-                .replace(/[^a-z0-9\s]/g, ' ')
-                .split(/\s+/)
-                .filter((w) => w.length >= 2 && !stop.has(w));
-        };
-
-        const computeNameSimilarity = (a, b) => {
-            const ta = normalizeNameTokens(a);
-            const tb = normalizeNameTokens(b);
-            if (ta.length === 0 || tb.length === 0) return 0;
-            const setB = new Set(tb);
-            let matches = 0;
-            for (const w of ta) {
-                if (setB.has(w) || tb.some((wb) => wb.includes(w) || w.includes(wb))) {
-                    matches += 1;
-                }
-            }
-            return matches / Math.min(ta.length, tb.length);
-        };
 
         const runPass = (maxDiff, matchType, { requireNameMatch = false, skipAmbiguousAmounts = false } = {}) => {
             const liztoAmtCounts = new Map();
