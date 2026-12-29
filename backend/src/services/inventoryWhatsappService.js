@@ -149,30 +149,53 @@ function parseMovementCommand(rawText) {
     const text = String(rawText || '').trim();
     const norm = normalizeText(text);
 
-    const prefixes = [
-        'movimiento de bodega a vitrina',
-        'movimiento bodega a vitrina',
-        'movimiento bodega vitrina',
-        'bodega a vitrina',
-        'bodega vitrina'
-    ];
-    let matchedPrefix = null;
-    for (const p of prefixes) {
-        if (norm.startsWith(p)) {
-            matchedPrefix = p;
-            break;
+    const prefixGroups = [
+        {
+            direction: 'vitrina_to_bodega',
+            prefixes: [
+                'movimiento de vitrina a bodega',
+                'movimiento vitrina a bodega',
+                'movimiento vitrina bodega',
+                'devolucion de vitrina a bodega',
+                'devolucion vitrina a bodega',
+                'vitrina a bodega',
+                'vitrina bodega'
+            ]
+        },
+        {
+            direction: 'bodega_to_vitrina',
+            prefixes: [
+                'movimiento de bodega a vitrina',
+                'movimiento bodega a vitrina',
+                'movimiento bodega vitrina',
+                'bodega a vitrina',
+                'bodega vitrina'
+            ]
         }
+    ];
+
+    let matchedPrefix = null;
+    let direction = null;
+    for (const grp of prefixGroups) {
+        for (const p of grp.prefixes) {
+            if (norm.startsWith(p)) {
+                matchedPrefix = p;
+                direction = grp.direction;
+                break;
+            }
+        }
+        if (matchedPrefix) break;
     }
     if (!matchedPrefix) return null;
 
     // Parse line-by-line so a line starting with "60 ml ..." doesn't merge with the previous line's quantity.
     const rawLines = text.split(/\r?\n/).map((l) => normalizeText(l)).filter(Boolean);
-    if (rawLines.length === 0) return [];
+    if (rawLines.length === 0) return { direction, entries: [] };
 
     // Strip the matched prefix from the beginning of the first line.
     rawLines[0] = rawLines[0].slice(matchedPrefix.length).trim();
     const lines = rawLines.filter(Boolean);
-    if (lines.length === 0) return [];
+    if (lines.length === 0) return { direction, entries: [] };
 
     const entries = [];
     for (const line of lines) {
@@ -201,7 +224,7 @@ function parseMovementCommand(rawText) {
         }
     }
 
-    return entries;
+    return { direction, entries };
 }
 
 async function ensureWhatsappAuthTable() {
@@ -350,9 +373,10 @@ async function executeBodegaIngressItems(items, actor, dbPhone, meta = {}) {
 const CONFIRM_WORDS = new Set(['confirmar', 'confirmo', 'si', 'ok', 'dale', 'listo', 'aceptar']);
 const CANCEL_WORDS = new Set(['cancelar', 'cancelo', 'no', 'anular']);
 
-async function executeMovementItems(items, actor, dbPhone) {
+async function executeMovementItems(items, actor, dbPhone, actionType = 'bodega_to_vitrina') {
     const moved = [];
     const errors = [];
+    const isReturnToBodega = actionType === 'vitrina_to_bodega';
 
     for (const item of items) {
         const pid = Number(item.product_id);
@@ -367,12 +391,14 @@ async function executeMovementItems(items, actor, dbPhone) {
             const prodName = curRows[0]?.product_name || item.product_name;
             const sku = curRows[0]?.sku || item.sku || '';
             const bodegaBefore = Math.round(Number(curRows[0]?.bodega_qty ?? 0) * 100) / 100;
-            if (qty > bodegaBefore) {
+            if (!isReturnToBodega && qty > bodegaBefore) {
                 await pool.query('ROLLBACK');
                 errors.push(`• *${prodName}*: stock insuficiente en bodega (hay ${bodegaBefore}, pediste ${qty})`);
                 continue;
             }
-            const bodegaAfter = Math.round((bodegaBefore - qty) * 100) / 100;
+            const bodegaAfter = isReturnToBodega
+                ? Math.round((bodegaBefore + qty) * 100) / 100
+                : Math.round((bodegaBefore - qty) * 100) / 100;
 
             await pool.query(
                 `UPDATE inventory_bodega
@@ -384,22 +410,23 @@ async function executeMovementItems(items, actor, dbPhone) {
             await pool.query(
                 `INSERT INTO inventory_movements
                  (product_id, product_name, sku, movement_type, quantity, bodega_before, bodega_after, note, user_id, user_name)
-                 VALUES ($1, $2, $3, 'traspaso_vitrina', $4, $5, $6, $7, $8, $9)`,
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
                 [
                     pid,
                     prodName,
                     sku,
+                    isReturnToBodega ? 'devolucion_bodega' : 'traspaso_vitrina',
                     qty,
                     bodegaBefore,
                     bodegaAfter,
-                    `Movimiento por WhatsApp (${dbPhone})`,
+                    isReturnToBodega ? `Devolución Vitrina → Bodega por WhatsApp (${dbPhone})` : `Movimiento por WhatsApp (${dbPhone})`,
                     actor.user_id,
                     actor.user_name
                 ]
             );
 
             await pool.query('COMMIT');
-            moved.push(`• *${prodName}*: -${qty} (Bodega: ${bodegaBefore} → ${bodegaAfter})`);
+            moved.push(`• *${prodName}*: ${isReturnToBodega ? '+' : '-'}${qty} (Bodega: ${bodegaBefore} → ${bodegaAfter})`);
         } catch (txErr) {
             await pool.query('ROLLBACK');
             errors.push(`• *${item.product_name}*: error interno (${txErr.message})`);
@@ -445,16 +472,19 @@ async function tryHandleMovementCommand({ dbPhone, messageText, mediaUrl = null,
 
             const items = Array.isArray(pending.items) ? pending.items : [];
             const isIngress = pending.action_type === 'ingresar_bodega';
+            const isReturn = pending.action_type === 'vitrina_to_bodega';
             console.log(`✅ [InventoryWA] Confirmando ${pending.action_type} de ${pending.user_name} (${dbPhone}): ${items.length} ítems`);
             const { moved, errors } = isIngress
                 ? await executeBodegaIngressItems(items, pending, dbPhone, pending.meta || {})
-                : await executeMovementItems(items, pending, dbPhone);
+                : await executeMovementItems(items, pending, dbPhone, pending.action_type || 'bodega_to_vitrina');
 
             const lines = [];
             if (moved.length > 0) {
                 const header = isIngress
                     ? `✅ *Ingreso a Bodega + Lizto confirmado* (${pending.user_name}):`
-                    : `✅ *Movimiento Bodega → Vitrina confirmado* (${pending.user_name}):`;
+                    : isReturn
+                        ? `✅ *Movimiento Vitrina → Bodega confirmado* (${pending.user_name}):`
+                        : `✅ *Movimiento Bodega → Vitrina confirmado* (${pending.user_name}):`;
                 lines.push(`${header}\n${moved.join('\n')}`);
             }
             if (errors.length > 0) {
@@ -639,8 +669,10 @@ async function tryHandleMovementCommand({ dbPhone, messageText, mediaUrl = null,
         }
     }
 
-    const entries = parseMovementCommand(messageText);
-    if (entries === null) return { handled: false };
+    const parsed = parseMovementCommand(messageText);
+    if (parsed === null) return { handled: false };
+    const { direction, entries } = parsed;
+    const isReturnToBodega = direction === 'vitrina_to_bodega';
 
     try {
         await ensureWhatsappAuthTable();
@@ -652,12 +684,15 @@ async function tryHandleMovementCommand({ dbPhone, messageText, mediaUrl = null,
             console.log(`ℹ️ [InventoryWA] Comando ignorado: teléfono ${dbPhone} no autorizado`);
             return { handled: false }; // Ignore for non-authorized phones (normal customers)
         }
-        console.log(`📦 [InventoryWA] Preparando resumen de movimiento de ${authorized.user_name} (${dbPhone}): ${entries.length} ítems`);
+        console.log(`📦 [InventoryWA] Preparando resumen (${direction}) de ${authorized.user_name} (${dbPhone}): ${entries.length} ítems`);
 
         if (entries.length === 0) {
+            const example = isReturnToBodega
+                ? '*vitrina a bodega ambrosia 60 3 aurora 5 banano 3*'
+                : '*movimiento bodega a vitrina ambrosia 60 3 aurora 5 banano 3*';
             await whatsappFactory.sendText(
                 dbPhone,
-                '⚠️ Indica los productos y cantidades. Ejemplo:\n*movimiento bodega a vitrina ambrosia 60 3 aurora 5 banano 3*'
+                `⚠️ Indica los productos y cantidades. Ejemplo:\n${example}`
             );
             return { handled: true };
         }
@@ -695,12 +730,14 @@ async function tryHandleMovementCommand({ dbPhone, messageText, mediaUrl = null,
             const qty = Math.round(entry.quantity * 100) / 100;
             const bodegaBefore = Math.round(Number(bestProd.bodega_qty ?? 0) * 100) / 100;
 
-            if (qty > bodegaBefore) {
+            if (!isReturnToBodega && qty > bodegaBefore) {
                 errors.push(`• *${bestProd.product_name}*: stock insuficiente en bodega (hay ${bodegaBefore}, pediste ${qty})`);
                 continue;
             }
 
-            const bodegaAfter = Math.round((bodegaBefore - qty) * 100) / 100;
+            const bodegaAfter = isReturnToBodega
+                ? Math.round((bodegaBefore + qty) * 100) / 100
+                : Math.round((bodegaBefore - qty) * 100) / 100;
             validItems.push({
                 product_id: pid,
                 product_name: bestProd.product_name,
@@ -708,7 +745,7 @@ async function tryHandleMovementCommand({ dbPhone, messageText, mediaUrl = null,
                 quantity: qty,
                 bodega_before: bodegaBefore
             });
-            previewLines.push(`• *${bestProd.product_name}*: -${qty} (Bodega: ${bodegaBefore} → ${bodegaAfter})`);
+            previewLines.push(`• *${bestProd.product_name}*: ${isReturnToBodega ? '+' : '-'}${qty} (Bodega: ${bodegaBefore} → ${bodegaAfter})`);
         }
 
         const lines = [];
@@ -716,18 +753,19 @@ async function tryHandleMovementCommand({ dbPhone, messageText, mediaUrl = null,
             await ensureWhatsappPendingTable();
             await pool.query(
                 `INSERT INTO inventory_whatsapp_pending (phone, user_id, user_name, items, action_type, meta, expires_at)
-                 VALUES ($1, $2, $3, $4::jsonb, 'bodega_to_vitrina', NULL, NOW() + INTERVAL '10 minutes')
+                 VALUES ($1, $2, $3, $4::jsonb, $5, NULL, NOW() + INTERVAL '10 minutes')
                  ON CONFLICT (phone) DO UPDATE SET
                     user_id = EXCLUDED.user_id,
                     user_name = EXCLUDED.user_name,
                     items = EXCLUDED.items,
-                    action_type = 'bodega_to_vitrina',
+                    action_type = EXCLUDED.action_type,
                     meta = NULL,
                     expires_at = EXCLUDED.expires_at,
                     created_at = NOW()`,
-                [dbPhone, authorized.user_id, authorized.user_name, JSON.stringify(validItems)]
+                [dbPhone, authorized.user_id, authorized.user_name, JSON.stringify(validItems), direction]
             );
-            lines.push(`📋 *Resumen de movimiento Bodega → Vitrina* (${authorized.user_name}):\n${previewLines.join('\n')}`);
+            const dirLabel = isReturnToBodega ? 'Vitrina → Bodega' : 'Bodega → Vitrina';
+            lines.push(`📋 *Resumen de movimiento ${dirLabel}* (${authorized.user_name}):\n${previewLines.join('\n')}`);
         }
         if (errors.length > 0) {
             lines.push(`⚠️ *No se pudieron procesar:*\n${errors.join('\n')}`);
