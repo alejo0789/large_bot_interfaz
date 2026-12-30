@@ -348,6 +348,36 @@ const AuthenticatedApp = () => {
         }
     }, [selectedConversation, getConversationTags]);
 
+    // Real-time tag updates from AI/webhooks
+    useEffect(() => {
+        if (!socket) return;
+        const onTagsUpdated = (data) => {
+            if (!data?.phone || !Array.isArray(data?.tags)) return;
+            const cleanTarget = String(data.phone).replace(/\D/g, '');
+            setTagsByPhone(prev => {
+                const next = { ...prev, [data.phone]: data.tags };
+                for (const key of Object.keys(prev)) {
+                    if (String(key).replace(/\D/g, '') === cleanTarget) {
+                        next[key] = data.tags;
+                    }
+                }
+                if (selectedConversation?.contact?.phone &&
+                    String(selectedConversation.contact.phone).replace(/\D/g, '') === cleanTarget) {
+                    next[selectedConversation.contact.phone] = data.tags;
+                }
+                return next;
+            });
+            const knownIds = new Set((tags || []).map(t => t.id));
+            if (data.tags.some(t => !knownIds.has(t.id))) {
+                fetchTags();
+            }
+        };
+        socket.on('conversation-tags-updated', onTagsUpdated);
+        return () => {
+            socket.off('conversation-tags-updated', onTagsUpdated);
+        };
+    }, [socket, selectedConversation, tags, fetchTags]);
+
     // Calculate start/end dates for the backend based on dateFilter string
     const dateRange = useMemo(() => {
         if (!dateFilter) return { start: null, end: null };

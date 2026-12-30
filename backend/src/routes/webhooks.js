@@ -8,6 +8,7 @@ const router = express.Router();
 const { asyncHandler } = require('../middleware/errorHandler');
 const messageService = require('../services/messageService');
 const conversationService = require('../services/conversationService');
+const tagService = require('../services/tagService');
 
 const evolutionService = require('../services/whatsappFactory');
 const { normalizePhone, getPureDigits } = require('../utils/phoneUtils');
@@ -52,7 +53,8 @@ const emitToConversation = (phone, event, data) => {
         timestamp: data.timestamp,
         contact_name: data.contact_name,
         unread: data.unread !== undefined ? data.unread : 1,
-        isNew: data.isNew || false
+        isNew: data.isNew || false,
+        ...(data.tags !== undefined ? { tags: data.tags } : {})
     });
 };
 
@@ -258,6 +260,7 @@ router.post('/receive-message', asyncHandler(async (req, res) => {
     }
 
     // === LÓGICA DE ETIQUETADO POR N8N ===
+    let assignedTags = undefined;
     if (tag && typeof tag === 'string') {
         try {
             const tagName = tag.trim();
@@ -278,6 +281,8 @@ router.post('/receive-message', asyncHandler(async (req, res) => {
                 VALUES ($1, $2, $3)
                 ON CONFLICT DO NOTHING
             `, [dbPhone, createdTag.id, 'n8n_agent']);
+
+            assignedTags = await tagService.getByConversation(dbPhone);
 
             // 3. Evaluar si desactivamos la IA (pasar a agente humano)
             const normalizedTagName = createdTag.name.toLowerCase();
@@ -303,6 +308,20 @@ router.post('/receive-message', asyncHandler(async (req, res) => {
                 conversation.conversation_state = 'agent_active';
             } else {
                 console.log(`✅ Etiqueta "${tagName}" asignada a ${dbPhone} exitosamente (IA continúa activa).`);
+            }
+
+            // Emitir actualización de etiquetas en tiempo real al frontend
+            const context = tenantContext.getStore();
+            const tenantSlug = context?.tenant?.slug;
+            if (io && tenantSlug) {
+                io.to(`tenant:${tenantSlug}:conversations:list`).emit('conversation-tags-updated', {
+                    phone: dbPhone,
+                    tags: assignedTags
+                });
+                io.to(`tenant:${tenantSlug}:conversation:${purePhone}`).emit('conversation-tags-updated', {
+                    phone: dbPhone,
+                    tags: assignedTags
+                });
             }
         } catch (tagError) {
             console.error('❌ Error procesando etiqueta desde n8n:', tagError);
@@ -438,7 +457,8 @@ router.post('/receive-message', asyncHandler(async (req, res) => {
         timestamp: savedMessage.timestamp,
         conversation_state: currentState,
         ai_enabled: shouldActivateAI,
-        isNew: isNewConversation
+        isNew: isNewConversation,
+        ...(assignedTags !== undefined ? { tags: assignedTags } : {})
     });
 
     res.json({

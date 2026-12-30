@@ -908,7 +908,8 @@ export const useConversations = (socket) => {
                         timestamp: timestamp,
                         rawTimestamp: data.timestamp,
                         unread: (selectedId === cleanPhone) ? 0 : 1,
-                        status: 'active'
+                        status: 'active',
+                        ...(Array.isArray(data.tags) ? { tags: data.tags } : {})
                     };
                     return sortConversations([newConv, ...currentConversations]).slice(0, 500);
                 }
@@ -925,7 +926,8 @@ export const useConversations = (socket) => {
                     lastMessage: isOlder ? targetConv.lastMessage : (data.lastMessage || targetConv.lastMessage),
                     timestamp: isOlder ? targetConv.timestamp : timestamp,
                     rawTimestamp: isOlder ? targetConv.rawTimestamp : data.timestamp,
-                    unread: (selectedId === cleanPhone) ? 0 : (data.unread !== undefined ? data.unread : (data.unreadCount ?? targetConv.unread))
+                    unread: (selectedId === cleanPhone) ? 0 : (data.unread !== undefined ? data.unread : (data.unreadCount ?? targetConv.unread)),
+                    ...(Array.isArray(data.tags) ? { tags: data.tags } : {})
                 };
 
                 currentConversations.splice(index, 1);
@@ -1022,7 +1024,25 @@ export const useConversations = (socket) => {
             ));
         };
 
+        const handleConversationTagsUpdated = (data) => {
+            if (!data?.phone || !Array.isArray(data?.tags)) return;
+            const cleanTarget = String(data.phone).replace(/\D/g, '');
+            const matches = (p) => p && String(p).replace(/\D/g, '') === cleanTarget;
+
+            setSelectedConversation(prev => {
+                if (!prev?.contact || !matches(prev.contact.phone)) return prev;
+                return { ...prev, tags: data.tags };
+            });
+
+            setConversations(prev => prev.map(conv =>
+                conv?.contact && matches(conv.contact.phone)
+                    ? { ...conv, tags: data.tags }
+                    : conv
+            ));
+        };
+
         socket.on('conversation-updated', handleConversationUpdated);
+        socket.on('conversation-tags-updated', handleConversationTagsUpdated);
         socket.on('contact-name-updated', handleContactNameUpdated);
         socket.on('conversation-state-changed', handleStateChange);
         socket.on('message-updated', handleMessageUpdated);
@@ -1032,6 +1052,7 @@ export const useConversations = (socket) => {
             socket.off('new-message');
             socket.off('agent-message');
             socket.off('conversation-updated');
+            socket.off('conversation-tags-updated');
             socket.off('contact-name-updated');
             socket.off('conversation-state-changed');
             socket.off('message-updated');
