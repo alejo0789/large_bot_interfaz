@@ -909,7 +909,9 @@ export const useConversations = (socket) => {
                         rawTimestamp: data.timestamp,
                         unread: (selectedId === cleanPhone) ? 0 : 1,
                         status: 'active',
-                        ...(Array.isArray(data.tags) ? { tags: data.tags } : {})
+                        ...(Array.isArray(data.tags) ? { tags: data.tags } : {}),
+                        ...(data.highlight_color !== undefined ? { highlightColor: data.highlight_color } : {}),
+                        ...(data.highlight_label !== undefined ? { highlightLabel: data.highlight_label } : {})
                     };
                     return sortConversations([newConv, ...currentConversations]).slice(0, 500);
                 }
@@ -927,7 +929,9 @@ export const useConversations = (socket) => {
                     timestamp: isOlder ? targetConv.timestamp : timestamp,
                     rawTimestamp: isOlder ? targetConv.rawTimestamp : data.timestamp,
                     unread: (selectedId === cleanPhone) ? 0 : (data.unread !== undefined ? data.unread : (data.unreadCount ?? targetConv.unread)),
-                    ...(Array.isArray(data.tags) ? { tags: data.tags } : {})
+                    ...(Array.isArray(data.tags) ? { tags: data.tags } : {}),
+                    ...(data.highlight_color !== undefined ? { highlightColor: data.highlight_color } : {}),
+                    ...(data.highlight_label !== undefined ? { highlightLabel: data.highlight_label } : {})
                 };
 
                 currentConversations.splice(index, 1);

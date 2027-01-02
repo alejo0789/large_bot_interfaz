@@ -54,7 +54,9 @@ const emitToConversation = (phone, event, data) => {
         contact_name: data.contact_name,
         unread: data.unread !== undefined ? data.unread : 1,
         isNew: data.isNew || false,
-        ...(data.tags !== undefined ? { tags: data.tags } : {})
+        ...(data.tags !== undefined ? { tags: data.tags } : {}),
+        ...(data.highlight_color !== undefined ? { highlight_color: data.highlight_color } : {}),
+        ...(data.highlight_label !== undefined ? { highlight_label: data.highlight_label } : {})
     });
 };
 
@@ -261,9 +263,13 @@ router.post('/receive-message', asyncHandler(async (req, res) => {
 
     // === LÓGICA DE ETIQUETADO POR N8N ===
     let assignedTags = undefined;
+    let appliedHighlightColor = undefined;
+    let appliedHighlightLabel = undefined;
     if (tag && typeof tag === 'string') {
         try {
             const tagName = tag.trim();
+            const isAgendadaIa = tagName.toLowerCase() === 'agendada ia';
+            const tagColor = isAgendadaIa ? '#7c3aed' : '#ff0000';
             console.log(`🏷️ Intentando asignar etiqueta "${tagName}" a la conversación ${dbPhone}`);
             
             // 1. Buscar o Crear la etiqueta
@@ -271,7 +277,7 @@ router.post('/receive-message', asyncHandler(async (req, res) => {
                 INSERT INTO tags (name, color) VALUES ($1, $2) 
                 ON CONFLICT (name) DO UPDATE SET color = EXCLUDED.color
                 RETURNING id, name
-            `, [tagName, '#ff0000']);
+            `, [tagName, tagColor]);
             
             const createdTag = tagResult.rows[0];
 
@@ -281,6 +287,16 @@ router.post('/receive-message', asyncHandler(async (req, res) => {
                 VALUES ($1, $2, $3)
                 ON CONFLICT DO NOTHING
             `, [dbPhone, createdTag.id, 'n8n_agent']);
+
+            if (isAgendadaIa) {
+                appliedHighlightColor = '#7c3aed';
+                appliedHighlightLabel = 'Agendada IA';
+                await pool.query(`
+                    UPDATE conversations
+                    SET highlight_color = $1, highlight_label = $2, updated_at = NOW()
+                    WHERE phone = $3
+                `, [appliedHighlightColor, appliedHighlightLabel, dbPhone]);
+            }
 
             assignedTags = await tagService.getByConversation(dbPhone);
 
@@ -458,7 +474,9 @@ router.post('/receive-message', asyncHandler(async (req, res) => {
         conversation_state: currentState,
         ai_enabled: shouldActivateAI,
         isNew: isNewConversation,
-        ...(assignedTags !== undefined ? { tags: assignedTags } : {})
+        ...(assignedTags !== undefined ? { tags: assignedTags } : {}),
+        ...(appliedHighlightColor !== undefined ? { highlight_color: appliedHighlightColor } : {}),
+        ...(appliedHighlightLabel !== undefined ? { highlight_label: appliedHighlightLabel } : {})
     });
 
     res.json({
